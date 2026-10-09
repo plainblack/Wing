@@ -579,6 +579,13 @@ const wing = {
         message = "Are you sure you want to delete " + object.name + "?";
       }
       if (
+        typeof options !== "undefined" &&
+        typeof options.stronger_warning !== "undefined" &&
+        options.stronger_warning == true
+      ) {
+        message = "Deleted items cannot be restored or recovered. "+message;
+      }
+      if (
         (typeof options !== "undefined" &&
           typeof options.skip_confirm !== "undefined" &&
           options.skip_confirm == true) ||
