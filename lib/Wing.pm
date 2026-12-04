@@ -186,6 +186,8 @@ my $_cachelog = $_config->get('cachelog');
 {
     package Wing::Cache;
     use JSON;
+    use Digest::SHA qw(sha256_hex);
+    use Encode ();
     sub new {
         my $class = shift;
         return bless {
@@ -196,6 +198,7 @@ my $_cachelog = $_config->get('cachelog');
     sub log {
         my ($self, $action, $key, $value) = @_;
         return unless defined $_cachelog;
+        return if index($key, 'password_reset') == 0;
         my $out = $value;
         if (ref $out eq 'HASH' || ref $out eq 'ARRAY') {
             $out = to_json($out, {canonical => 1});
@@ -235,6 +238,23 @@ my $_cachelog = $_config->get('cachelog');
         my $self = shift;
         $self->log('remove',$_[0]) if defined $_cachelog;
         return $self->{chi}->remove(@_);
+    }
+    sub take_authentication_slot {
+        my ($self, $scope, $limit, $lifetime) = @_;
+        die "Configure the Wing cache driver as Memcached::Fast for authentication limits.\n"
+            unless $self->{chi}->isa('CHI::Driver::Memcached::Fast');
+        my $memcached = $self->{chi}->memd;
+        my $key = 'wing-authentication:'.sha256_hex(Encode::encode_utf8($scope));
+        for (1 .. 2) {
+            my $added = $memcached->add($key, 1, $lifetime);
+            last unless defined $added;
+            return 1 if $added;
+            return 0 if $limit == 1;
+            my $count = $memcached->incr($key);
+            last unless defined $count;
+            return $count <= $limit if $count;
+        }
+        die "Wing could not update an authentication limit in Memcached. Check the cache connection.\n";
     }
     sub flush {
         my $self = shift;
@@ -386,12 +406,15 @@ sub send_templated_email {
         };
         if (hug) {
             my $failure = $@;
-            __PACKAGE__->log->fatal('Email Problem: '.bleep);
-            use Data::Dumper;
-            __PACKAGE__->log->debug('Parameters: '.Dumper($params));
-            __PACKAGE__->log->debug('Defective Email: '.$email->as_string);
-            my $error = bleep;
-            $error =~ s/(.*?)\s+Trace begun.*/$1/gms;
+            my $error = 'Password reset email delivery failed.';
+            if ($template ne 'reset_password') {
+                $error = bleep;
+                __PACKAGE__->log->fatal('Email Problem: '.$error);
+                use Data::Dumper;
+                __PACKAGE__->log->debug('Parameters: '.Dumper($params));
+                __PACKAGE__->log->debug('Defective Email: '.$email->as_string);
+                $error =~ s/(.*?)\s+Trace begun.*/$1/gms;
+            }
             # A 5xx refusal at RCPT names its recipients, and "no recipients" means no To address could be parsed; both will be refused again.
             my $permanent = blessed($failure) && $failure->isa('Email::Sender::Failure::Permanent');
             my @rejected = $permanent ? $failure->recipients : ();

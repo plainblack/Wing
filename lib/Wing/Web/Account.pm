@@ -10,6 +10,8 @@ use Wing::Client;
 use Facebook::OpenGraph;
 use String::Random qw(random_string);
 use Wing::Captcha;
+use Wing::Password;
+use Wingman;
 
 require Wing::Dancer;
 
@@ -67,7 +69,7 @@ post '/login' => sub {
     return display_login({ error_message => 'You must specify a username or email address.'}) unless params->{login};
     return display_login({ error_message => 'You must specify a password.'}) unless params->{password};
     my $username = string_param('login');
-    my $password = params->{password};
+    my $password = string_param('password');
     my $user = site_db()->resultset('User')->search({email => $username },{rows=>1})->single;
     my @syncable_fields = qw/username email real_name use_as_display_name/;
     unless (defined $user) {
@@ -118,14 +120,9 @@ post '/login' => sub {
 };
 
 sub standard_login_check {
-    my $user = shift;
-    my $password = shift;
-    return display_login({ error_message => 'User not found.'}) unless defined $user;
-    # validate password
-    if ($user->is_password_valid($password)) {
-        return login($user);
-    }
-    return display_login({ error_message => 'Password incorrect.'});
+    my ($user, $password) = @_;
+    return login($user) if Wing::Password::verify_login($user, $password);
+    return display_login({ error_message => 'Invalid login or password.' });
 }
 
 any '/logout' => sub {
@@ -291,29 +288,45 @@ get '/account/reset-password' => sub {
     template 'account/reset-password';
 };
 
-post '/account/reset-password' => sub {
-    return template 'account/reset-password', {error_message => 'You must supply an email address or username.'} unless params->{login};
-    my $user = site_db()->resultset('User')->search({username => string_param('login')},{rows=>1})->single;
-    unless (defined $user) {
-        $user = site_db()->resultset('User')->search({email => string_param('login')},{rows=>1})->single;
-        return template 'account/reset-password', {error_message => 'User not found.'} unless defined $user;
-    }
-    if ($user->permanently_deactivated) {
-        return template 'account/reset-password', {error_message => 'Account permanently deactivated.'};
-    }
+sub reset_request_error {
+    my ($status, $message) = @_;
+    status $status;
+    content_type 'text/plain';
+    return $message;
+}
 
-    # validate password
-    if ($user->email) {
-        my $code = $user->generate_password_reset_code();
-        $user->send_templated_email(
-            'reset_password',
-            {
-                code        => $code,
-            }
-        );
-        return redirect '/account/reset-password-code';
+post '/account/reset-password' => sub {
+    my $login = string_param('login');
+    return template 'account/reset-password', {error_message => 'You must supply an email address or username.'}
+        unless defined $login && length $login;
+    return reset_request_error(400, 'Enter a valid email address or username.')
+        if length($login) > 255 || $login =~ /[\x00-\x1f\x7f]/;
+
+    my $unavailable = 'Password reset is temporarily unavailable. Please try again.';
+    # The reset worker only has access to the primary site database.
+    return reset_request_error(503, $unavailable) if site();
+
+    my $source = client_ip() // 'unknown';
+    my $allowed = eval {
+        my $cache = Wing->cache;
+        $cache->take_authentication_slot("password-reset-source:$source", 10, 60)
+            && $cache->take_authentication_slot('password-reset-requests', 300, 60);
+    };
+    if ($@) {
+        Wing->log->error('Could not check password reset limits. Verify the Memcached::Fast configuration and connection.');
+        return reset_request_error(503, $unavailable);
     }
-    return template 'account/reset-password', {error_message => 'That account has no email address associated with it.'};
+    return reset_request_error(429, 'Too many password reset requests. Please try again later.') unless $allowed;
+
+    my $queued = eval {
+        my $job = Wingman->new->put('SendPasswordReset', {login => $login});
+        $job && !$job->buried;
+    };
+    unless ($queued) {
+        Wing->log->error('Could not queue a password reset. Check the Wingman connection and SendPasswordReset plugin registration.');
+        return reset_request_error(503, $unavailable);
+    }
+    return redirect '/account/reset-password-code';
 };
 
 get '/account/reset-password-code' => sub {

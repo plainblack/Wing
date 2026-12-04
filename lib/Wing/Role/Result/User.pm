@@ -2,7 +2,7 @@ package Wing::Role::Result::User;
 
 use Wing::Perl;
 use Wing::Session;
-use Crypt::Eksblowfish::Bcrypt;
+use Wing::Password;
 use Digest::MD5;
 use Encode ();
 use DateTime;
@@ -541,13 +541,7 @@ sub encrypt_and_set_password {
 
 sub encrypt {
     my ($self, $password, $salt) = @_;
-    return Crypt::Eksblowfish::Bcrypt::en_base64(
-        Crypt::Eksblowfish::Bcrypt::bcrypt_hash({
-            key_nul     => 1,
-            cost        => 8,
-            salt        => $salt,
-        }, Encode::encode_utf8($password))
-    );
+    return Wing::Password::bcrypt($password, $salt);
 }
 
 around can_edit => sub {
