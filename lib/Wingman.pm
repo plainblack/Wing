@@ -299,26 +299,40 @@ The "Time To Run". An integer number of seconds to allow a worker to run this jo
 =cut
 
 sub put {
+    my ($self, @args) = @_;
+    my $beanstalk_job = $self->_insert_job(@args);
+    $self->log_info($beanstalk_job, 'Created job');
+    return $self->_instantiate_job($beanstalk_job);
+}
+
+=head2 enqueue ( phase, [ args, options ] )
+
+Submit a job with the same inputs as C<put>. Return true on C<INSERTED>
+and false on C<BURIED> or when insertion cannot be confirmed.
+The worker loads the job plugin when it reserves the job.
+
+=cut
+
+sub enqueue {
+    my ($self, @args) = @_;
+    my $beanstalk_job = $self->_insert_job(@args);
+    return defined $beanstalk_job && !$beanstalk_job->buried;
+}
+
+sub _insert_job {
     my ($self, $job_type, $args, $options) = @_;
     $args = {} unless defined $args; # must be a hashref
     $options = {} unless defined $options; # must be a hashref
+    ouch 442, $job_type.' is not a defined Wingman job type.', $job_type
+        unless is_in($job_type, $self->job_types);
     my $default_tube = Wing->config->get('wingman/beanstalkd/default_tube');
-    if (is_in($job_type, $self->job_types)) {
-        if (exists $options->{tube} && defined $options->{tube} && $options->{tube} ne $default_tube) {
-            $self->use($options->{tube});
-        }
-        my $beanstalk_job = eval { $self->beanstalk->put($options, $job_type, $args) };
-        my $error = $@;
-        if (exists $options->{tube} && defined $options->{tube} && $options->{tube} ne $default_tube) {
-            $self->use($default_tube);
-        }
-        die $error if $error;
-        $self->log_info($beanstalk_job, 'Created job');
-        return $self->_instantiate_job($beanstalk_job);
-    }
-    else {
-        ouch 442, $job_type.' is not a defined Wingman job type.', $job_type;
-    }
+    my $override = defined $options->{tube} && $options->{tube} ne $default_tube;
+    $self->use($options->{tube}) if $override;
+    my $beanstalk_job = eval { $self->beanstalk->put($options, $job_type, $args) };
+    my $error = $@;
+    $self->use($default_tube) if $override;
+    die $error if $error;
+    return $beanstalk_job;
 }
 
 =head2 reserve ( [ timeout ] )

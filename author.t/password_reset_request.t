@@ -63,6 +63,40 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         is $unknown->code, 503, 'an unknown account has the same service error';
         is $unknown->content, $known->content, 'queue failure responses are identical';
     };
+    subtest 'reset confirmation follows the insertion acknowledgment' => sub {
+        my $source = '192.0.2.35';
+        my $put = \&Beanstalk::Client::put;
+        my $stats_job = \&Beanstalk::Client::stats_job;
+        my $status_checks = 0;
+        local *Beanstalk::Client::stats_job = sub { ++$status_checks; return $stats_job->(@_) };
+        {
+            local *Beanstalk::Client::put = sub {
+                my $inserted = $put->(@_);
+                die 'Could not insert and remove the reset fixture job' unless $inserted && $queue->beanstalk->delete($inserted->id);
+                return $inserted;
+            };
+            my $response = $submit->($user->username, $source);
+            is $response->code, 302, 'an acknowledged insertion succeeds even after the job has been removed';
+            like ($response->header('Location') // '', qr{/account/reset-password-code\z}, 'accepted insertion redirects to the reset confirmation');
+        }
+        my $unavailable = 'Password reset is temporarily unavailable. Please try again.';
+        {
+            local *Beanstalk::Client::put = sub { return undef };
+            my $response = $submit->($user->username, $source);
+            is $response->code, 503, 'a refusal without an insertion acknowledgment is a service error';
+            is $response->content, $unavailable, 'missing acknowledgment uses the generic response';
+        }
+        {
+            local *Beanstalk::Client::put = sub {
+                my ($client, $options, $phase, $args) = @_;
+                return Beanstalk::Job->new({id => 0, client => $client, buried => 1, data => $client->encoder->($phase, $args)});
+            };
+            my $response = $submit->('reset-missing', $source);
+            is $response->code, 503, 'a buried insertion acknowledgment is a service error';
+            is $response->content, $unavailable, 'buried acknowledgment uses the generic response';
+        }
+        is $status_checks, 0, 'reset submission never consults live job status';
+    };
     subtest 'a separate worker sends eligible resets and shares the code with web' => sub {
         $users->create({username => 'reset-optout', email => 'reset-optout@example.invalid', no_email => 1});
         $users->create({username => 'reset-nomail'});

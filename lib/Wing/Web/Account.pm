@@ -318,10 +318,7 @@ post '/account/reset-password' => sub {
     }
     return reset_request_error(429, 'Too many password reset requests. Please try again later.') unless $allowed;
 
-    my $queued = eval {
-        my $job = Wingman->new->put('SendPasswordReset', {login => $login});
-        $job && !$job->buried;
-    };
+    my $queued = eval { Wingman->new->enqueue('SendPasswordReset', {login => $login}) };
     unless ($queued) {
         Wing->log->error('Could not queue a password reset. Check the Wingman connection and SendPasswordReset plugin registration.');
         return reset_request_error(503, $unavailable);
