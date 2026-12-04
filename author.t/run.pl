@@ -4,7 +4,6 @@ use Cwd qw(realpath);
 use Beanstalk::Client;
 use DBI;
 use File::Glob qw(bsd_glob);
-use File::Path qw(remove_tree);
 use File::Temp qw(tempdir);
 use FindBin;
 use Getopt::Long;
@@ -79,13 +78,14 @@ sub clear_queue {
 my $scratch = tempdir('wing-check-XXXXXX', TMPDIR => 1, CLEANUP => 1);
 $config->{log4perl_config} = "$root/author.t/etc/log4perl.conf";
 $config->{mkits} = "$root/author.t/var/mkits";
-$config->{cache}{root_dir} = "$scratch/cache";
+my ($cache_namespace) = $scratch =~ m{([^/]+)$};
 $config->{tenants}{app_dir} = "$root/author.t/tenant_files";
 $config->{wingman}{pid_file_path} = "$scratch/wingman.pid";
-my $settings = encode_json($config);
+my $cache_generation = 0;
 sub write_config {
+    $config->{cache}{namespace} = $cache_namespace.'-'.++$cache_generation;
     open my $file, '>', "$scratch/config.json" or die "Cannot write $scratch/config.json: $!\n";
-    print $file $settings;
+    print $file encode_json($config);
     close $file;
 }
 
@@ -126,7 +126,6 @@ for my $test (@tests) {
     $dbh->do('SET FOREIGN_KEY_CHECKS = 0');
     $dbh->do('TRUNCATE TABLE '.$dbh->quote_identifier($_)) for @tables;
     $dbh->do('SET FOREIGN_KEY_CHECKS = 1');
-    remove_tree("$scratch/cache");
     clear_queue();
     write_config();
     run_test($test) or push @failed, $test =~ s{^\Q$root/\E}{}r;

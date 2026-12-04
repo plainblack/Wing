@@ -1,4 +1,4 @@
-# Run author tests with the runner, which uses the dev MySQL and Beanstalkd named in author.t/etc/test.conf:
+# Run author tests with the runner, which uses dev MySQL and the Beanstalkd and Memcached services named in author.t/etc/test.conf:
 #
 #   perl author.t/run.pl author.t/user.t
 #

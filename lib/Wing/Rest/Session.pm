@@ -6,6 +6,7 @@ use Wing::Session;
 use Dancer;
 use Wing::Rest;
 use Wing::SSO;
+use Wing::Password;
 
 
 del '/api/session/:id' => sub {
@@ -39,13 +40,34 @@ post '/api/session' => sub {
     ouch(441, 'You need an API key.', 'api_key_id') unless params->{api_key_id};
     ouch(441, 'You must specify a username.', 'username') unless params->{username};
     ouch(441, 'You must specify a password.', 'password') unless params->{password};
-    my $user = site_db()->resultset('User')->search({username => string_param('username')},{rows=>1})->single;
-    ouch(440, 'User not found.') unless defined $user;
+    my $username = string_param('username');
+    my $api_key_id = string_param('api_key_id');
+    my $password = string_param('password');
+    my $ip = client_ip();
+    my $source = $ip // 'unknown';
+    my $max = Wing->config->get('rpc_limit') || 30;
+    my $db = site_db();
+    my $allowed = eval {
+        my $cache = Wing->cache;
+        $cache->take_authentication_slot("developer-source:$source", $max * 4, 60) && do {
+            my ($identifier) = $db->storage->dbh->selectrow_array(
+                'SELECT HEX(WEIGHT_STRING(RTRIM(CONVERT(? USING utf8)) COLLATE utf8_unicode_ci))', undef, $username);
+            $cache->take_authentication_slot("developer-login:$source:$identifier", $max, 60);
+        };
+    };
+    if ($@) {
+        Wing->log->error('Could not check developer sign-in limits. Verify the Memcached::Fast configuration and database connection.');
+        ouch 503, 'Sign-in is temporarily unavailable. Please try again.';
+    }
+    ouch 429, 'Too many sign-in attempts. Please try again later.' unless $allowed;
 
-    ouch(441, 'API Key does not belong to this user.') unless site_db()->resultset('APIKey')->search({user_id => $user->id, id => string_param('api_key_id')})->count;
+    my $user = $db->resultset('User')->search({username => $username}, {rows => 1})->single;
+    my $key = $db->resultset('APIKey')->find($api_key_id);
+    my $owns_key = defined $user && defined $key && $key->user_id eq $user->id;
+    ouch 454, 'Invalid username, password or API key.'
+        unless Wing::Password::verify_login($owns_key ? $user : undef, $password);
 
     # rate limiter
-    my $max = Wing->config->get('rpc_limit') || 30;
     if ($user->rpc_count > $max) {
         ouch 452, 'Slow down! You are only allowed to make ('.$max.') requests per minute to the server.';
     }
@@ -55,16 +77,10 @@ post '/api/session' => sub {
         ouch 453, 'This user is not a developer.';
     }
 
-    # validate password
-    if ($user->is_password_valid(params->{password})) {
-        my $session = $user->start_session({ api_key_id => params->{api_key_id}, ip_address => client_ip() });
-        set_cookie session_id => $session->id,
-            Wing::RequestSecurity::session_cookie_options(request, '/api');
-        return describe($session, current_user => $user);
-    }
-    else {
-        ouch 454, 'Password incorrect.';
-    }
+    my $session = $user->start_session({ api_key_id => $api_key_id, ip_address => $ip });
+    set_cookie session_id => $session->id,
+        Wing::RequestSecurity::session_cookie_options(request, '/api');
+    return describe($session, current_user => $user);
 };
 
 post '/api/session/tenantsso' => sub {

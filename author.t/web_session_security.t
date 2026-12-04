@@ -9,17 +9,41 @@ use Wing::Web::Admin::User;
 use Plack::Test;
 use Dancer::Handler;
 use HTTP::Request::Common;
+use Digest::MD5 qw(md5_base64);
 
 set show_errors => 0;
+set views => $ENV{WING_HOME}.'/var/init/views';
+set engines => {template_toolkit => {start_tag => '[%', end_tag => '%]'}};
 set template => 'template_toolkit';
-set views => $ENV{WING_HOME}.'/author.t/tenant_files/views';
 my $user = Wing->db->resultset('User')->new({username => 'origin-user'});
 $user->encrypt_and_set_password('origin-password');
 $user->insert;
 my $code = $user->generate_password_reset_code;
+my $users = Wing->db->resultset('User');
+$users->create({username => 'inactive-user', email => 'inactive@example.invalid'})->deactivate;
+$users->create({username => 'passwordless-user', email => 'passwordless@example.invalid'});
+my $legacy = $users->create({username => 'legacy-user', email => 'legacy@example.invalid',
+    password_type => 'md5', password => md5_base64('legacy-password')});
 my $app = Dancer::Handler->get_handler->psgi_app;
 test_psgi $app, sub {
     my $request = shift;
+    subtest 'rejected browser credentials get one response and one bcrypt check' => sub {
+        my @costs;
+        my $bcrypt_hash = \&Crypt::Eksblowfish::Bcrypt::bcrypt_hash;
+        no warnings 'redefine';
+        local *Crypt::Eksblowfish::Bcrypt::bcrypt_hash = sub { push @costs, $_[0]->{cost}; $bcrypt_hash->(@_) };
+        for my $name (qw(missing-user inactive-user passwordless-user legacy-user origin-user)) {
+            @costs = ();
+            my $response = $request->(POST 'http://localhost/login', Content => [login => $name, password => 'wrong-password']);
+            is $response->code, 200, 'credential rejection shows login form';
+            like $response->content, qr/Invalid login or password\./, 'credential rejection uses generic wording';
+            ok !$response->header('Set-Cookie'), 'credential rejection issues no session';
+            is_deeply \@costs, [8], 'credential rejection does the configured bcrypt work';
+        }
+    };
+    my $legacy_login = $request->(POST 'http://localhost/login', Content => [login => $legacy->username, password => 'legacy-password']);
+    is $legacy_login->code, 302, 'correct legacy credentials still log in';
+    is $legacy->get_from_storage->password_type, 'bcrypt', 'successful legacy login still upgrades the password';
     for my $headers ([Origin => 'https://app.example'], [Origin => 'null'], ['Sec-Fetch-Site' => 'cross-site']) {
         my $login = $request->(POST 'http://localhost/login', @$headers,
             Content => [login => $user->username, password => 'origin-password']);
