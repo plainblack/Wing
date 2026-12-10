@@ -203,7 +203,12 @@ sub format_image {
     my $uri = shift;
     my @segments = $uri->path_segments;
     my $alt = escape_attribute($segments[-1]);
-    my $url = escape_attribute($uri->as_string);
+    my $url = $uri->as_string;
+    $url =~ s/&(?!amp;|lt;|gt;|quot;|#39;)/&amp;/g;
+    $url =~ s/"/&quot;/g;
+    $url =~ s/'/&#39;/g;
+    $url =~ s/</&lt;/g;
+    $url =~ s/>/&gt;/g;
     return '<img src="'.$url.'" alt="'.$alt.'" class="img-responsive">';
 }
 

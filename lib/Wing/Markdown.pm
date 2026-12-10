@@ -505,8 +505,8 @@ sub _SafeUrl {
 
     my $check = $url;
     1 while $check =~ s/&amp;/&/gi;
-    $check =~ s/&#x([0-9a-f]+);?/my $n = length($1) > 6 ? 0 : hex($1); $n <= 0x10FFFF ? chr($n) : ''/egi;
-    $check =~ s/&#([0-9]+);?/my $n = length($1) > 7 ? 0 : int($1); $n <= 0x10FFFF ? chr($n) : ''/eg;
+    $check =~ s/&#x([0-9a-f]+);?/my $s = $1; $s =~ s!\A0+(?=.)!!; (length($s) <= 6 && hex($s) <= 0x10FFFF) ? chr(hex($s)) : "\x{FFFD}"/egi;
+    $check =~ s/&#([0-9]+);?/my $s = $1; $s =~ s!\A0+(?=.)!!; (length($s) <= 7 && int($s) <= 0x10FFFF) ? chr(int($s)) : "\x{FFFD}"/eg;
     $check =~ s/&colon;/:/gi;
     $check =~ s/&tab;/\t/gi;
     $check =~ s/&newline;/\n/gi;

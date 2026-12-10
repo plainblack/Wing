@@ -100,9 +100,29 @@ test_psgi $app, sub {
         Cookie => 'session_id='.$alpha_session->id);
     is $bad_page->code, 442, 'non-numeric _page_number returns 442';
 
+    my $huge_page = $request->(GET 'http://localhost/api/user?_page_number=99999999999999999999999',
+        Cookie => 'session_id='.$alpha_session->id);
+    is $huge_page->code, 442, 'overflowing _page_number returns 442';
+
     my $bad_ipp = $request->(GET 'http://localhost/api/user?_items_per_page=-5',
         Cookie => 'session_id='.$alpha_session->id);
     is $bad_ipp->code, 442, 'negative _items_per_page returns 442';
+
+    # SSO admin session cannot sort by hidden password column
+    my $admin_sso = $admin->start_session({ sso => 1 });
+    @warns = ();
+    {
+        no warnings 'redefine';
+        my $orig_warn = Wing->log->can('warn');
+        local *Log::Log4perl::Logger::warn = sub {
+            push @warns, $_[1];
+            return $orig_warn->(@_);
+        };
+        my $sso_res = $request->(GET 'http://localhost/api/user?_order_by=password',
+            Cookie => 'session_id='.$admin_sso->id);
+        is $sso_res->code, 200, 'SSO admin _order_by=password drops sort cleanly';
+    }
+    ok scalar(grep { /LIST PARAM dropped: order_by=password/ } @warns), 'SSO admin session cannot bypass _order_by column validation';
 
     # Invalid _include_related_objects is dropped cleanly without 500
     @warns = ();

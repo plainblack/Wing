@@ -82,6 +82,11 @@ my $evil_img_html = Wing::ContentFilter::format_image($evil_img_uri);
 like $evil_img_html, qr{alt="a&quot;onerror=alert\(1\)\.png"}, 'format_image escapes quotes in alt';
 unlike $evil_img_html, qr{"\s*onerror=}, 'format_image prevents attribute breakout';
 
+my $qs_img = 'https://cdn.example.com/a.png?w=100&h=200';
+Wing::ContentFilter::format_html(\$qs_img);
+Wing::ContentFilter::find_and_format_uris(\$qs_img, {images => 1});
+like $qs_img, qr{src="https://cdn\.example\.com/a\.png\?w=100&amp;h=200"}, 'format_image does not double-encode &amp; after format_html';
+
 my $just_a_url = 'https://www.youtube.com/watch?v=YKmj6LI5pfs';
 Wing::ContentFilter::find_and_format_uris(\$just_a_url, {youtube => 1});
 is $just_a_url, '<div class="embed-responsive embed-responsive-16by9"><iframe class="youtube_video embed-responsive-item" src="https://www.youtube.com/embed/YKmj6LI5pfs?rel=0" allowfullscreen></iframe></div>', 'just a url';

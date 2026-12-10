@@ -115,11 +115,20 @@ sub validate_list_params {
     my ($self, %options) = @_;
     my $source = $self->result_source;
     my $user = $options{current_user};
-    my $is_admin = defined $user && $user->is_admin ? 1 : 0;
+    my $is_admin = defined $user && $user->is_admin
+        && !($user->has_current_session && $user->current_session->sso) ? 1 : 0;
 
+    my %num_limits = (
+        page_number    => 1_000_000_000,
+        items_per_page => 1_000_000_000,
+        max_items      => 100_000_000_000,
+    );
     for my $num_param (qw(page_number items_per_page max_items)) {
         if (defined $options{$num_param} && $options{$num_param} ne '') {
-            if (ref $options{$num_param} || $options{$num_param} !~ m/\A\d+\z/) {
+            if (ref $options{$num_param}
+                || $options{$num_param} !~ m/\A\d+\z/
+                || length($options{$num_param}) > 12
+                || $options{$num_param} > $num_limits{$num_param}) {
                 ouch 442, "$num_param must be a whole number.", $num_param;
             }
         }

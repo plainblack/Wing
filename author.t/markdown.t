@@ -84,6 +84,8 @@ is $m->markdown("##Foo Bar\n".'**bold**![Test](https://evercondotorg.files.wordp
 is $m->markdown('[click](javascript:alert(1))'), '<p>click</p>', 'blocks javascript: anchor URL';
 is $m->markdown('[click](JaVa&#115;cript:alert(1))'), '<p>click</p>', 'blocks entity-encoded javascript: anchor URL';
 is $m->markdown('[click](JaVa&amp;#115;cript:alert(1))'), '<p>click</p>', 'blocks double-encoded entity javascript: anchor URL';
+is $m->markdown('[click](javascript&#00000000058;alert(1))'), '<p>click</p>', 'blocks zero-padded decimal entity javascript: anchor URL';
+is $m->markdown('[click](javascript&#x00000003a;alert(1))'), '<p>click</p>', 'blocks zero-padded hex entity javascript: anchor URL';
 is $m->markdown('[click](java&#x73;cript&colon;alert(1))'), '<p>click</p>', 'blocks hex/named entity javascript: anchor URL';
 is $m->markdown('[click](data:text/html,xss)'), '<p>click</p>', 'blocks data: anchor URL';
 is $m->markdown('[click](vbscript:msgbox(1))'), '<p>click</p>', 'blocks vbscript: anchor URL';

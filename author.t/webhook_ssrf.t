@@ -99,7 +99,7 @@ for my $bad_uri (
 {
     no warnings 'redefine';
     local *Wing::Role::Result::WebHook::_resolve_host = sub { return ('2606:2800:220:1:248:1893:25c8:1946', '93.184.216.34'); };
-    my $res = eval { Wing::Role::Result::WebHook::validate_callback_uri('https://hooks.example.com/tgc') };
+    my $res = eval { Wing::Role::Result::WebHook::validate_callback_uri('https://hooks.example.com/hook') };
     ok $res, 'valid dual-stack public webhook passes validation';
     is $res->{ip}, '93.184.216.34', 'prefers IPv4 when dual-stack';
     is $res->{host}, 'hooks.example.com', 'preserves original hostname';

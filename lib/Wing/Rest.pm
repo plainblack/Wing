@@ -182,23 +182,29 @@ register generate_relationship => sub {
             if (defined $rel_view) {
                 my $view = $rel_view->{view};
                 my $priv = $rel_view->{check_privilege};
-                if (!defined $view || $view eq 'admin') {
+                if (defined $view && $view eq 'public') {
+                    # publicly readable relationship
+                }
+                elsif (defined $view && $view eq 'private') {
+                    unless (defined $current_user) {
+                        ouch 401, 'You must log in to do that.';
+                    }
+                    unless ($priv && $object->check_privilege_method($priv, $current_user)) {
+                        my $allowed = eval { $object->can_view($current_user) };
+                        my $err = $@;
+                        die $err if $err;
+                        ouch 450, 'Insufficient privileges for '.$object->wing_object_name.'.'
+                            unless $allowed;
+                    }
+                }
+                else {
+                    # admin, undefined, or unrecognized view fails closed
                     unless (defined $current_user) {
                         ouch 401, 'You must log in to do that.';
                     }
                     my $is_site_admin = $current_user->is_admin
                         && !($current_user->has_current_session && $current_user->current_session->sso);
                     unless ($is_site_admin || ($priv && $object->check_privilege_method($priv, $current_user))) {
-                        ouch 450, 'Insufficient privileges for '.$object->wing_object_name.'.';
-                    }
-                }
-                elsif ($view eq 'private') {
-                    unless (defined $current_user) {
-                        ouch 401, 'You must log in to do that.';
-                    }
-                    unless (($priv && $object->check_privilege_method($priv, $current_user))
-                        || eval { $object->can_view($current_user) }) {
-                        die $@ if $@ && kiss(450);
                         ouch 450, 'Insufficient privileges for '.$object->wing_object_name.'.';
                     }
                 }
