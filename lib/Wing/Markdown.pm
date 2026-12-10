@@ -499,6 +499,30 @@ sub _DoAnchors {
     return $text;
 }
 
+sub _SafeUrl {
+    my ($self, $url) = @_;
+    return undef unless defined $url;
+
+    my $check = $url;
+    1 while $check =~ s/&amp;/&/gi;
+    $check =~ s/&#x([0-9a-f]+);?/my $n = length($1) > 6 ? 0 : hex($1); $n <= 0x10FFFF ? chr($n) : ''/egi;
+    $check =~ s/&#([0-9]+);?/my $n = length($1) > 7 ? 0 : int($1); $n <= 0x10FFFF ? chr($n) : ''/eg;
+    $check =~ s/&colon;/:/gi;
+    $check =~ s/&tab;/\t/gi;
+    $check =~ s/&newline;/\n/gi;
+    $check =~ s/[\x00-\x20\x7f]+//g;
+
+    if ($check =~ m{\A([^/?#]*?):}) {
+        my $scheme = lc $1;
+        return undef unless $scheme eq 'http' || $scheme eq 'https' || $scheme eq 'mailto';
+    }
+
+    $url =~ s/"/&quot;/g;
+    $url =~ s/</&lt;/g;
+    $url =~ s/>/&gt;/g;
+    return $url;
+}
+
 sub _GenerateAnchor {
     # FIXME - Fugly, change to named params?
     my ($self, $whole_match, $link_text, $url, $title, $attributes) = @_;
@@ -512,9 +536,12 @@ sub _GenerateAnchor {
         return $whole_match;
     }
 
+    $url =~ s{^<(.*)>$}{$1};                    # Remove <>'s surrounding URL, if present
+    $url = $self->_SafeUrl($url);
+    return $link_text unless defined $url;
+
     $url =~ s! \* !$g_escape_table{'*'}!gox;    # We've got to encode these to avoid
     $url =~ s!  _ !$g_escape_table{'_'}!gox;    # conflicting with italics/bold.
-    $url =~ s{^<(.*)>$}{$1};                    # Remove <>'s surrounding URL, if present
 
     $result = qq{<a href="$url"};
 
@@ -600,9 +627,12 @@ sub _GenerateImage {
     # If there's no such link ID, leave intact:
     return $whole_match unless defined $url;
 
+    $url =~ s{^<(.*)>$}{$1};                    # Remove <>'s surrounding URL, if present
+    $url = $self->_SafeUrl($url);
+    return $alt_text unless defined $url;
+
     $url =~ s! \* !$g_escape_table{'*'}!ogx;     # We've got to encode these to avoid
     $url =~ s!  _ !$g_escape_table{'_'}!ogx;     # conflicting with italics/bold.
-    $url =~ s{^<(.*)>$}{$1};                    # Remove <>'s surrounding URL, if present
 
     my $classes = "img-responsive";
     if ($pull) {

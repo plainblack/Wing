@@ -393,6 +393,16 @@ sub relationship_accessors {
     return [];
 }
 
+=head2 relationship_view(name)
+
+Returns the view specification (C<{ view => ..., check_privilege => ... }>) for a declared Wing relationship, or C<undef> if none is registered.
+
+=cut
+
+sub relationship_view {
+    return undef;
+}
+
 =head2 can_edit(user)
 
 Can this user edit this object? By default C<is_admin> in L<Wing::Role::Result::User> can edit the object. All other privileges must be added. L<Ouch>es C<450> if the privileges are not sufficient.

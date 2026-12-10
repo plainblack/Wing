@@ -5,6 +5,11 @@ with respect to new features and compatibility changes.
 ==========================================================
 
 2026-12-10
+ * Prevent stored XSS and SSRF in Wing::ContentFilter and Wing::Markdown: restrict {{name}} anchors, validate YouTube/Vimeo IDs, escape image/link attributes, guard hostless URIs (mailto:/tel:), disable remote link title fetching by default behind content_filter/fetch_link_titles, and restrict Markdown anchor/image URL schemes to http, https, mailto, and relative paths.
+ * Add relationship_view metadata to Wing::DB::Result, Wing::Role::Result::Child, Wing::Role::Result::Parent, and Wing::Role::Result::Cousin, and support check and enforce_view options on Wing::Rest::generate_relationship and generate_all_relationships.
+ * Validate list API parameters in Wing::DB::ResultSet::validate_list_params (rejecting non-numeric paging with 442, dropping/logging invalid _order_by and _include_related_objects values), fix GET /api/ideacomment to search me.comment instead of nonexistent me.name, and enforce default username ordering for non-admins on GET /api/user-not-me.
+ * Validate SSO postback_uri against the API key's registered uri in Wing::SSO::postback_allowed and Wing::Web::Account GET /sso.
+ * Block SSRF in Wing::Role::Result::WebHook by validating callback_uri on write/insert/delivery (http/https only, allowed ports 80/443 by default, no userinfo/control chars/non-canonical numeric IPs, DNS resolution rejecting loopback/private/link-local/CGNAT/reserved IPv4 and IPv6 ranges), disabling redirects, and pinning outbound connections to the validated IP with Host/SNI verification.
  * Require edit authorization (or matching field privilege) before Wing::Role::Result::Parent mutates or clears a stored record's parent ID in verify_posted_params, skip unchanged parent IDs and unauthorized admin/read-only parent fields, reject non-scalar parent IDs before comparison, and fix the broken required/unique null-clearing check to use is_in().
  * Prevent an infinite loop in Wing::Role::Result::Comment::unlike when a user unlikes a comment they have not liked (or unlikes twice), which previously spun the worker at 100% CPU indefinitely.
 
