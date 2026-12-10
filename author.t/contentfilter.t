@@ -11,18 +11,105 @@ use_ok 'Wing::ContentFilter';
 my $image_uri = URI->new('https://cf.geekdo-static.com/images/geekdo/bgg_cornerlogo.png');
 is Wing::ContentFilter::format_image($image_uri), '<img src="https://cf.geekdo-static.com/images/geekdo/bgg_cornerlogo.png" alt="bgg_cornerlogo.png" class="img-responsive">', 'format_image';
 
+my $server_hits = 0;
 my $server = Test::TCP->new(code => sub {
     my $port = shift;
     HTTP::Server::PSGI->new(host => '127.0.0.1', port => $port)->run(sub {
         return [200, ['Content-Type' => 'text/html'],
-            ['<html><head><meta property="og:title" content="Linked page"></head><body></body></html>']];
+            ['<html><head><meta property="og:title" content="Linked {{x&quot; onmouseover=&quot;y}} page"></head><body></body></html>']];
     });
 });
 my $link = 'http://127.0.0.1:'.$server->port.'/help';
 my $find_link_in_text = "foo $link bar";
-Wing::ContentFilter::find_and_format_uris(\$find_link_in_text, {links => 1});
-is $find_link_in_text, 'foo <a href="'.$link.'" target="_new" title="Links to external site: 127.0.0.1">Linked page <small><span class="glyphicon glyphicon-new-window"></span></a></small> bar', 'can find links embedded in text';
+{
+    my $lwp_calls = 0;
+    no warnings qw(redefine once);
+    local *LWP::UserAgent::get = sub { $lwp_calls++; die "should not fetch by default" };
+    Wing::ContentFilter::find_and_format_uris(\$find_link_in_text, {links => 1});
+    is $lwp_calls, 0, 'format_link makes zero outbound HTTP requests by default';
+}
+is $find_link_in_text, 'foo <a href="'.$link.'" target="_new" rel="noopener" title="Links to external site: 127.0.0.1">'.$link.' <small><span class="glyphicon glyphicon-new-window"></span></small></a> bar', 'can find links embedded in text without fetching titles';
+
+# When explicitly opted in, title fetching enforces SSRF validation, pins IP, and escapes HTML/quotes without running {{ }}
+Wing->config->set('content_filter/fetch_link_titles', 1);
+{
+    my $lwp_calls = 0;
+    no warnings qw(redefine once);
+    local *LWP::UserAgent::get = sub { $lwp_calls++; die "should not fetch IMDS" };
+    my $imds = 'see http://169.254.169.254/latest/meta-data/ here';
+    Wing::ContentFilter::find_and_format_uris(\$imds, {links => 1});
+    is $lwp_calls, 0, 'opt-in fetch_link_titles still blocks SSRF to metadata IP';
+}
+Wing->config->set('webhooks/allowed_ports', [80, 443, $server->port]);
+my $fetched_link_text = "foo http://linked.example.test:".$server->port."/help bar";
+{
+    require Wing::Role::Result::WebHook;
+    no warnings qw(redefine once);
+    local *Wing::Role::Result::WebHook::_resolve_host = sub { return ('127.0.0.1'); };
+    local *Wing::Role::Result::WebHook::is_blocked_ip = sub { return 0; };
+    Wing::ContentFilter::find_and_format_uris(\$fetched_link_text, {links => 1});
+}
+Wing->config->delete('webhooks/allowed_ports');
+Wing->config->delete('content_filter/fetch_link_titles');
+like $fetched_link_text, qr{rel="noopener"}, 'fetched external link has rel="noopener"';
+like $fetched_link_text, qr{</small></a>}, 'fetched external link closes small before a';
+unlike $fetched_link_text, qr{<a name=}, 'fetched title does not expand {{...}} anchors';
+like $fetched_link_text, qr{Linked \{\{x&quot; onmouseover=&quot;y\}\} page}, 'fetched title escapes quotes';
 undef $server;
+
+my $ftp_img = 'ftp://internal.example.com/secret.png';
+Wing::ContentFilter::find_and_format_uris(\$ftp_img, {images => 1, links => 1});
+unlike $ftp_img, qr{<img\b}, 'non-http(s) image URI does not render as <img>';
+
+my $bare_video = 'https://youtu.be and https://vimeo.com';
+Wing::ContentFilter::find_and_format_uris(\$bare_video, {youtube => 1, vimeo => 1});
+unlike $bare_video, qr{<iframe\b}, 'bare youtu.be and vimeo.com without path do not embed';
+
+my $non_http_links = 'ftp://example.com/file.txt and mailto:user@example.com and tel:+15551234';
+ok eval { Wing::ContentFilter::find_and_format_uris(\$non_http_links, {youtube => 1, vimeo => 1, links => 1}); 1 }, 'hostless URIs (mailto:, tel:) do not die';
+unlike $non_http_links, qr{<a\b}, 'non-http(s) URIs stay plain text';
+like $non_http_links, qr{mailto:user\@example\.com}, 'mailto URI preserved as plain text';
+like $non_http_links, qr{tel:\+15551234}, 'tel URI preserved as plain text';
+
+my $bad_anchor = '{{x" onmouseover="alert(1)}} and {{top_1-a}}';
+Wing::ContentFilter::format_html(\$bad_anchor);
+unlike $bad_anchor, qr{<a[^>]+onmouseover=}, 'invalid {{...}} anchor cannot inject HTML attributes';
+like $bad_anchor, qr{\Q{{x" onmouseover="alert(1)}}\E}, 'invalid {{...}} anchor left as plain text';
+like $bad_anchor, qr{<a name="top_1-a"></a>}, 'valid {{name}} anchor still renders';
+
+my $bad_yt = 'https://www.youtube.com/watch?v=a%22%20onload%3D%22x';
+Wing::ContentFilter::find_and_format_uris(\$bad_yt, {youtube => 1, links => 1});
+unlike $bad_yt, qr{<iframe\b}, 'malicious YouTube v= param does not produce iframe';
+unlike $bad_yt, qr{onload=}, 'malicious YouTube v= param does not inject attributes';
+
+my $bad_short_yt = 'https://youtu.be/a%22onload%3Dx';
+Wing::ContentFilter::find_and_format_uris(\$bad_short_yt, {youtube => 1});
+unlike $bad_short_yt, qr{<iframe\b}, 'malicious youtu.be ID does not produce iframe';
+
+my $bad_vimeo = 'https://vimeo.com/123%22onload%3Dx';
+Wing::ContentFilter::find_and_format_uris(\$bad_vimeo, {vimeo => 1});
+unlike $bad_vimeo, qr{<iframe\b}, 'malicious vimeo ID does not produce iframe';
+
+is Wing::ContentFilter::format_youtube('a" onload="x'), '', 'format_youtube rejects invalid ID directly';
+is Wing::ContentFilter::format_vimeo('a" onload="x'), '', 'format_vimeo rejects invalid ID directly';
+
+my $valid_short_yt = 'https://youtu.be/YKmj6LI5pfs';
+Wing::ContentFilter::find_and_format_uris(\$valid_short_yt, {youtube => 1});
+like $valid_short_yt, qr{<iframe[^>]+src="https://www\.youtube\.com/embed/YKmj6LI5pfs\?rel=0"}, 'valid youtu.be ID embeds';
+
+my $valid_vimeo = 'https://vimeo.com/12345678';
+Wing::ContentFilter::find_and_format_uris(\$valid_vimeo, {vimeo => 1});
+like $valid_vimeo, qr{<iframe[^>]+src="https://player\.vimeo\.com/video/12345678"}, 'valid vimeo ID embeds';
+
+my $evil_img_uri = URI->new('https://example.com/img/a%22onerror%3Dalert(1).png');
+my $evil_img_html = Wing::ContentFilter::format_image($evil_img_uri);
+like $evil_img_html, qr{alt="a&quot;onerror=alert\(1\)\.png"}, 'format_image escapes quotes in alt';
+unlike $evil_img_html, qr{"\s*onerror=}, 'format_image prevents attribute breakout';
+
+my $qs_img = 'https://cdn.example.com/a.png?w=100&h=200';
+Wing::ContentFilter::format_html(\$qs_img);
+Wing::ContentFilter::find_and_format_uris(\$qs_img, {images => 1});
+like $qs_img, qr{src="https://cdn\.example\.com/a\.png\?w=100&amp;h=200"}, 'format_image does not double-encode &amp; after format_html';
 
 my $just_a_url = 'https://www.youtube.com/watch?v=YKmj6LI5pfs';
 Wing::ContentFilter::find_and_format_uris(\$just_a_url, {youtube => 1});

@@ -116,6 +116,13 @@ sub wing_parent_relationship {
         return $params;
     });
 
+    $class->meta->add_around_method_modifier(relationship_view => sub {
+        my ($orig, $self, $name) = @_;
+        return { view => $options->{view}, check_privilege => $options->{check_privilege} }
+            if defined $name && $name eq $field;
+        return $orig->($self, $name);
+    });
+
     # add relationship to describe
     $class->meta->add_around_method_modifier(describe => sub {
         my ($orig, $self, %describe_options) = @_;

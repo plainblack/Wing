@@ -80,5 +80,22 @@ is $m->markdown($tabletext), $tableresult, 'table';
 
 is $m->markdown("##Foo Bar\n".'**bold**![Test](https://evercondotorg.files.wordpress.com/2016/06/lloydm.jpg?w=50 right) Lloyd Metcalf is a full time RPG artist'), '<h2>Foo Bar</h2>'."\n\n".'<p><strong>bold</strong><img src="https://evercondotorg.files.wordpress.com/2016/06/lloydm.jpg?w=50" alt="Test" class="img-responsive pull-right"> Lloyd Metcalf is a full time RPG artist</p>', 'bring it all together';
 
+# Security: URL scheme restriction and attribute escaping (#5049)
+is $m->markdown('[click](javascript:alert(1))'), '<p>click</p>', 'blocks javascript: anchor URL';
+is $m->markdown('[click](JaVa&#115;cript:alert(1))'), '<p>click</p>', 'blocks entity-encoded javascript: anchor URL';
+is $m->markdown('[click](JaVa&amp;#115;cript:alert(1))'), '<p>click</p>', 'blocks double-encoded entity javascript: anchor URL';
+is $m->markdown('[click](javascript&#00000000058;alert(1))'), '<p>click</p>', 'blocks zero-padded decimal entity javascript: anchor URL';
+is $m->markdown('[click](javascript&#x00000003a;alert(1))'), '<p>click</p>', 'blocks zero-padded hex entity javascript: anchor URL';
+is $m->markdown('[click](java&#x73;cript&colon;alert(1))'), '<p>click</p>', 'blocks hex/named entity javascript: anchor URL';
+is $m->markdown('[click](data:text/html,xss)'), '<p>click</p>', 'blocks data: anchor URL';
+is $m->markdown('[click](vbscript:msgbox(1))'), '<p>click</p>', 'blocks vbscript: anchor URL';
+is $m->markdown('![alt](javascript:alert(1))'), '<p>alt</p>', 'blocks javascript: image URL';
+is $m->markdown('![alt](data:image/svg+xml,xss)'), '<p>alt</p>', 'blocks data: image URL';
+is $m->markdown('[click](https://example.com/a"b)'), '<p><a href="https://example.com/a&quot;b">click</a></p>', 'escapes double quotes in anchor URL';
+is $m->markdown('![alt](https://example.com/a"b.png)'), '<p><img src="https://example.com/a&quot;b.png" alt="alt" class="img-responsive"></p>', 'escapes double quotes in image URL';
+is $m->markdown('[mail](mailto:user@example.com)'), '<p><a href="mailto:user@example.com">mail</a></p>', 'allows mailto: anchor URL';
+is $m->markdown('[rel](/docs/help)'), '<p><a href="/docs/help">rel</a></p>', 'allows relative path anchor URL';
+is $m->markdown('[frag](#section-1)'), '<p><a href="#section-1">frag</a></p>', 'allows fragment anchor URL';
+is $m->markdown('[page](help.html)'), '<p><a href="help.html">page</a></p>', 'allows relative filename anchor URL';
 
 done_testing();

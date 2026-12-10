@@ -387,6 +387,10 @@ get '/sso' => sub {
     unless (defined $api_key) {
         ouch 440, 'API Key not found.', 'api_key_id';
     }
+    my $postback_uri = string_param('postback_uri');
+    unless (Wing::SSO::postback_allowed($api_key, $postback_uri)) {
+        ouch 442, 'postback_uri is not allowed for this API Key.', 'postback_uri';
+    }
     my $permissions = params->{permission};
     unless (ref $permissions eq 'ARRAY') {
         $permissions = [$permissions];
@@ -394,7 +398,7 @@ get '/sso' => sub {
     my $sso = Wing::SSO->new(
         api_key_id              => $api_key->id,
         ip_address              => client_ip(),
-        postback_uri            => params->{postback_uri},
+        postback_uri            => $postback_uri,
         requested_permissions   => $permissions,
         db                      => site_db(),
     )->store;

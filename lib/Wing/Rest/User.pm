@@ -35,7 +35,9 @@ get '/api/user/whoami' => sub {
 get '/api/user-not-me' => sub {
     my ($user, $viewer) = session_user_and_viewer();
     my $users = site_db()->resultset('User')->search({ %{user_search($viewer)}, id => { '<>' => $user->id } }, {order_by => 'username'});
-    return format_list($users, current_user => $viewer);
+    my $is_site_admin = defined $viewer && $viewer->is_admin
+        && !($viewer->has_current_session && $viewer->current_session->sso);
+    return format_list($users, current_user => $viewer, ($is_site_admin ? () : (order_by => 'username')));
 };
 
 my $extra = sub {

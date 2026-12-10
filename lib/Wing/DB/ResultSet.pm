@@ -2,7 +2,9 @@ package Wing::DB::ResultSet;
 
 use Moose;
 extends 'DBIx::Class::ResultSet';
+use Ouch;
 use POSIX qw/ceil/;
+use Wing;
 use Wing::Util qw/is_in/;
 no warnings 'experimental::smartmatch';
 
@@ -97,8 +99,124 @@ If you need to pass additional object-specific options to the object, pass them 
 
 =cut
 
+sub _is_sortable_column {
+    my ($source, $col, $is_admin, $allow_private) = @_;
+    return 0 unless defined $source && defined $col && $source->has_column($col);
+    return 1 if $is_admin;
+    return 1 if $col eq 'id';
+    my $class = $source->result_class;
+    my @visible;
+    push @visible, @{$class->public_params} if $class->can('public_params');
+    if ($allow_private) {
+        if ($class->can('does') && $class->does('Wing::Role::Result::User')) {
+            # On User lists, private fields like email, last_ip, facebook_token, and admin belong to other users; only username is safe to sort by.
+            push @visible, 'username';
+        }
+        elsif ($class->can('private_params')) {
+            push @visible, @{$class->private_params};
+        }
+    }
+    return is_in($col, \@visible) ? 1 : 0;
+}
+
+sub validate_list_params {
+    my ($self, %options) = @_;
+    my $source = $self->result_source;
+    my $user = $options{current_user};
+    my $is_admin = defined $user && $user->is_admin
+        && !($user->has_current_session && $user->current_session->sso) ? 1 : 0;
+
+    my %num_limits = (
+        page_number    => 1_000_000_000,
+        items_per_page => 1_000_000_000,
+        max_items      => 100_000_000_000,
+    );
+    for my $num_param (qw(page_number items_per_page max_items)) {
+        if (defined $options{$num_param} && $options{$num_param} ne '') {
+            if (ref $options{$num_param}
+                || $options{$num_param} !~ m/\A\d+\z/
+                || length($options{$num_param}) > 12
+                || $options{$num_param} > $num_limits{$num_param}) {
+                ouch 442, "$num_param must be a whole number.", $num_param;
+            }
+        }
+    }
+
+    if (exists $options{order_by} && defined $options{order_by} && ref $options{order_by} ne 'HASH') {
+        my $raw = ref $options{order_by} eq 'ARRAY' ? $options{order_by} : [$options{order_by}];
+        my @kept;
+        for my $entry (@$raw) {
+            if (ref $entry eq 'HASH') {
+                push @kept, $entry;
+                next;
+            }
+            if (!defined $entry || ref $entry) {
+                Wing->log->warn('LIST PARAM dropped: order_by='.(defined $entry ? ref($entry) : 'undef').' on '.$source->source_name);
+                next;
+            }
+            if ($entry =~ m/\A(?:([a-zA-Z0-9_]+)\.)?([a-zA-Z0-9_]+)\z/) {
+                my ($rel, $col) = ($1, $2);
+                if (!defined $rel || $rel eq 'me') {
+                    if (_is_sortable_column($source, $col, $is_admin, 1)) {
+                        push @kept, $entry;
+                        next;
+                    }
+                }
+                elsif ($source->has_relationship($rel)) {
+                    my $rel_info = $source->relationship_info($rel);
+                    my $accessor = $rel_info && $rel_info->{attrs} ? ($rel_info->{attrs}{accessor} // '') : '';
+                    if ($accessor ne 'multi') {
+                        my $rel_source = $source->related_source($rel);
+                        if (_is_sortable_column($rel_source, $col, $is_admin, 0)) {
+                            push @kept, $entry;
+                            next;
+                        }
+                    }
+                }
+            }
+            Wing->log->warn('LIST PARAM dropped: order_by='.$entry.' on '.$source->source_name);
+        }
+        if (@kept) {
+            $options{order_by} = \@kept;
+        }
+        else {
+            delete $options{order_by};
+        }
+    }
+
+    if (defined $options{include_related_objects}) {
+        my $raw = $options{include_related_objects};
+        unless (!ref $raw && $raw =~ m/\A\d\z/) {
+            my $list = ref $raw eq 'ARRAY' ? $raw : (!ref $raw ? [$raw] : []);
+            my @kept;
+            if (!ref $raw || ref $raw eq 'ARRAY') {
+                for my $rel (@$list) {
+                    if (defined $rel && !ref $rel && $source->has_relationship($rel)) {
+                        push @kept, $rel;
+                    }
+                    else {
+                        Wing->log->warn('LIST PARAM dropped: include_related_objects='.(defined $rel ? (ref($rel) || $rel) : 'undef').' on '.$source->source_name);
+                    }
+                }
+            }
+            else {
+                Wing->log->warn('LIST PARAM dropped: include_related_objects='.ref($raw).' on '.$source->source_name);
+            }
+            if (@kept) {
+                $options{include_related_objects} = \@kept;
+            }
+            else {
+                delete $options{include_related_objects};
+            }
+        }
+    }
+
+    return %options;
+}
+
 sub format_list {
     my ($self, %options) = @_;
+    %options = $self->validate_list_params(%options);
 
     # set defaults
     my $page_number = $options{page_number} || 1;
@@ -138,38 +256,45 @@ sub format_list {
     # ordering
     if (exists $options{order_by} && $options{order_by}) {
         my $order_by = $options{order_by};
-        my $has_id = 0;
-        if (ref $order_by ne 'ARRAY') {
-            $order_by = [$order_by];
+        if (ref $order_by eq 'HASH') {
+            $extra->{order_by} = $order_by;
         }
-        for (my $i = scalar(@{$order_by}) - 1; $i >= 0; $i--) {
-
-            unless ($order_by->[$i] =~ m/^[a-z0-9\.\_]+$/i) { # disregard poorly formatted requests
-                delete $order_by->[$i];
-                next;
+        else {
+            my $has_id = 0;
+            if (ref $order_by ne 'ARRAY') {
+                $order_by = [$order_by];
             }
-
-            if ($order_by->[$i] eq 'id' || $order_by->[$i] eq 'me.id' ) {
-                $has_id = 1;
-            }
-
-            if ($order_by->[$i] !~ m/\./) {
-                $order_by->[$i] = 'me.'.$order_by->[$i];
-            }
-            elsif ($order_by->[$i] =~ m/^(.*)\./) {
-                if ($1 ne 'me') {
-                    unless (is_in($1, $prefetch)) {
-                        push @{$prefetch}, $1;
+            my @cleaned;
+            for my $item (@{$order_by}) {
+                if (ref $item eq 'HASH') {
+                    push @cleaned, $item;
+                    next;
+                }
+                next unless defined $item && $item =~ m/^[a-z0-9\.\_]+$/i;
+                if ($item eq 'id' || $item eq 'me.id') {
+                    $has_id = 1;
+                }
+                if ($item !~ m/\./) {
+                    $item = 'me.'.$item;
+                }
+                elsif ($item =~ m/^(.*)\./) {
+                    if ($1 ne 'me') {
+                        unless (is_in($1, $prefetch)) {
+                            push @{$prefetch}, $1;
+                        }
                     }
                 }
+                push @cleaned, $item;
+            }
+            if (@cleaned) {
+                if (!$has_id) {
+                    push @cleaned, 'me.id';
+                }
+                $extra->{order_by} = \@cleaned;
             }
         }
-        if (! $has_id) {
-            push @{ $order_by }, 'me.id';
-        }
-        $extra->{order_by} = $order_by;
     }
-    if (exists $extra->{order_by} && $extra->{order_by} && exists $options{sort_order} && defined $options{sort_order} && $options{sort_order} eq 'desc') {
+    if (exists $extra->{order_by} && $extra->{order_by} && ref $extra->{order_by} ne 'HASH' && exists $options{sort_order} && defined $options{sort_order} && $options{sort_order} eq 'desc') {
         $extra->{order_by} = { -desc => $extra->{order_by} };
     }
 

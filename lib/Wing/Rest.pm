@@ -169,6 +169,47 @@ register generate_relationship => sub {
         my $object = fetch_object($db_class_name);
         # Relationship routes serve every host, but the main and tenant schemas can have different relationships.
         ouch 404, $db_class_name.' has no '.$relationship_name.' on this site.' unless $object->can($relationship_name);
+        if (exists $options{check} && $options{check}) {
+            unless (defined $current_user) {
+                ouch 401, 'You must log in to do that.';
+            }
+            my $method = $options{check};
+            ouch 450, 'Insufficient privileges for '.$object->wing_object_name.'.'
+                unless $object->$method($current_user);
+        }
+        if ($options{enforce_view}) {
+            my $rel_view = $object->relationship_view($relationship_name);
+            if (defined $rel_view) {
+                my $view = $rel_view->{view};
+                my $priv = $rel_view->{check_privilege};
+                if (defined $view && $view eq 'public') {
+                    # publicly readable relationship
+                }
+                elsif (defined $view && $view eq 'private') {
+                    unless (defined $current_user) {
+                        ouch 401, 'You must log in to do that.';
+                    }
+                    unless ($priv && $object->check_privilege_method($priv, $current_user)) {
+                        my $allowed = eval { $object->can_view($current_user) };
+                        my $err = $@;
+                        die $err if $err;
+                        ouch 450, 'Insufficient privileges for '.$object->wing_object_name.'.'
+                            unless $allowed;
+                    }
+                }
+                else {
+                    # admin, undefined, or unrecognized view fails closed
+                    unless (defined $current_user) {
+                        ouch 401, 'You must log in to do that.';
+                    }
+                    my $is_site_admin = $current_user->is_admin
+                        && !($current_user->has_current_session && $current_user->current_session->sso);
+                    unless ($is_site_admin || ($priv && $object->check_privilege_method($priv, $current_user))) {
+                        ouch 450, 'Insufficient privileges for '.$object->wing_object_name.'.';
+                    }
+                }
+            }
+        }
         my $data = $object->$relationship_name();
         if (exists $options{queryable} || exists $options{fulltextquery} || exists $options{trigramquery}) {
             my @query;
@@ -278,6 +319,12 @@ register generate_all_relationships => sub {
         }
         if (exists $options{db_class_name}) {
             $rel_options{db_class_name} = $options{db_class_name};
+        }
+        if (exists $options{check} && !exists $rel_options{check}) {
+            $rel_options{check} = $options{check};
+        }
+        if (exists $options{enforce_view} && !exists $rel_options{enforce_view}) {
+            $rel_options{enforce_view} = $options{enforce_view};
         }
         generate_relationship($wing_object_type, $name, %rel_options);
     }

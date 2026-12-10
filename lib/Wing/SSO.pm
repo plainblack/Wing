@@ -3,6 +3,7 @@ package Wing::SSO;
 use Moose;
 use Wing::Perl;
 use Crypt::PRNG ();
+use URI;
 use Wing::Util qw/is_in/;
 
 has db => (
@@ -163,6 +164,30 @@ sub consent {
     my $self = shift;
     $self->consented(1);
     return $self->store;
+}
+
+sub postback_allowed {
+    my ($api_key, $postback_uri) = @_;
+    return 0 unless defined $postback_uri && !ref $postback_uri && length $postback_uri;
+    return 1 if $postback_uri eq 'native';
+    # Reject control characters and backslashes (browsers normalize '\' to '/', creating parser differentials with URI.pm).
+    return 0 if $postback_uri =~ m/[\x00-\x1f\x7f\\]/;
+    my $uri = URI->new($postback_uri);
+    my $scheme = lc($uri->scheme // '');
+    return 0 unless $scheme eq 'http' || $scheme eq 'https';
+    return 0 unless $uri->can('host') && defined $uri->host && length $uri->host;
+    return 0 if $uri->can('userinfo') && defined $uri->userinfo;
+    my $registered = defined $api_key ? $api_key->uri : undef;
+    if (defined $registered && $registered =~ m/\S/) {
+        my $reg_uri = URI->new($registered);
+        my $reg_scheme = lc($reg_uri->scheme // '');
+        return 0 unless $reg_scheme eq 'http' || $reg_scheme eq 'https';
+        return 0 unless $reg_uri->can('host') && defined $reg_uri->host && length $reg_uri->host;
+        return 0 unless $scheme eq $reg_scheme;
+        return 0 unless lc($uri->host) eq lc($reg_uri->host);
+        return 0 unless $uri->port == $reg_uri->port;
+    }
+    return 1;
 }
 
 sub redirect {
