@@ -87,14 +87,16 @@ sub find_and_format_uris {
             my $uri = URI->new($uri_string);
             return $uri_string unless $uri->can('host');
             my $host = $uri->host // '';
+            my $scheme = lc($uri->scheme // '');
+            my $path = $uri->path // '';
 
             # normal youtube
             if ($allowed->{youtube} && $host eq 'www.youtube.com') {
-                if ($uri->path eq '/watch') {
+                if ($path eq '/watch') {
                     my %params = $uri->query_form;
                     return format_youtube($params{v}) if is_video_id($params{v});
                 }
-                elsif ($uri->path =~ m{/v/([\w\-]+)}xms) {
+                elsif ($path =~ m{\A/v/([\w\-]+)}xms) {
                     return format_youtube($1) if is_video_id($1);
                 }
                 if ($allowed->{links}) {
@@ -106,17 +108,17 @@ sub find_and_format_uris {
             }
 
             # short youtube
-            elsif ($allowed->{youtube} && $host eq 'youtu.be' && is_video_id(substr($uri->path, 1))) {
-                return format_youtube(substr($uri->path, 1));
+            elsif ($allowed->{youtube} && $host eq 'youtu.be' && $path =~ m{\A/([\w\-]+)\z}) {
+                return format_youtube($1);
             }
 
             # vimeo
-            elsif ($allowed->{vimeo} && $host eq 'vimeo.com' && is_video_id(substr($uri->path, 1))) {
-                return format_vimeo(substr($uri->path, 1));
+            elsif ($allowed->{vimeo} && $host eq 'vimeo.com' && $path =~ m{\A/([\w\-]+)\z}) {
+                return format_vimeo($1);
             }
 
-            # images
-            elsif ($allowed->{images} && $uri->path =~ m/(\.jpg|\.jpeg|\.gif|\.png)$/i) {
+            # images (restrict to http/https schemes)
+            elsif ($allowed->{images} && ($scheme eq 'http' || $scheme eq 'https') && $path =~ m/(\.jpg|\.jpeg|\.gif|\.png)$/i) {
                 return format_image($uri);
             }
 
@@ -145,6 +147,17 @@ sub escape_attribute {
     return $value;
 }
 
+sub _escape_url {
+    my ($url) = @_;
+    return '' unless defined $url;
+    $url =~ s/&(?!amp;|lt;|gt;|quot;|#39;)/&amp;/g;
+    $url =~ s/"/&quot;/g;
+    $url =~ s/'/&#39;/g;
+    $url =~ s/</&lt;/g;
+    $url =~ s/>/&gt;/g;
+    return $url;
+}
+
 sub is_video_id {
     my ($id) = @_;
     return defined $id && $id =~ m/\A[\w\-]+\z/;
@@ -152,12 +165,38 @@ sub is_video_id {
 
 sub fetch_link_title {
     my ($uri) = @_;
-    my $ua = LWP::UserAgent->new;
-    $ua->timeout(5);
-    $ua->max_redirect(3);
-    $ua->protocols_allowed(['http', 'https']);
+    require Wing::Role::Result::WebHook;
+    my $resolved = eval { Wing::Role::Result::WebHook::validate_callback_uri($uri->as_string) };
+    if ($@ || !$resolved) {
+        return undef;
+    }
+    my %ua_opts = (
+        timeout           => 5,
+        max_redirect      => 0,
+        protocols_allowed => ['http', 'https'],
+    );
+    if ($resolved->{scheme} eq 'https') {
+        $ua_opts{ssl_opts} = {
+            verify_hostname   => 1,
+            SSL_hostname      => $resolved->{host},
+            SSL_verifycn_name => $resolved->{host},
+        };
+    }
+    my $ua = LWP::UserAgent->new(%ua_opts);
+    my $target_uri = $resolved->{uri}->clone;
+    $target_uri->host($resolved->{ip});
+    my $host_header = $resolved->{host} =~ /:/ ? '['.$resolved->{host}.']' : $resolved->{host};
+    $host_header .= ':'.$resolved->{port} if $resolved->{port} != $resolved->{uri}->default_port;
     # have to send a BS user agent so stupid web sites like gamesalute.com don't block us
-    my $response = $ua->get($uri->as_string, Accept => 'text/html;q=0.9,*/*;q=0.8', 'Accept-Encoding' => 'gzip, deflate', 'Accept-Language' => 'en-us', 'User-Agent' => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_7_5) AppleWebKit/536.28.10 (KHTML, like Gecko) Version/6.0.3 Safari/536.28.10 WingBot', 'Cache-Control' => 'max-age=0');
+    my $response = $ua->get(
+        $target_uri->as_string,
+        Host              => $host_header,
+        Accept            => 'text/html;q=0.9,*/*;q=0.8',
+        'Accept-Encoding' => 'gzip, deflate',
+        'Accept-Language' => 'en-us',
+        'User-Agent'      => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_7_5) AppleWebKit/536.28.10 (KHTML, like Gecko) Version/6.0.3 Safari/536.28.10 WingBot',
+        'Cache-Control'   => 'max-age=0',
+    );
     if ($response->is_success && ($response->header('Content-Type') // '') =~ m{^text/html}xms) {
         my $og = Data::OpenGraph->parse_string($response->decoded_content);
         my $title = $og->property('title');
@@ -180,11 +219,7 @@ sub format_link {
     my $uri = shift;
     my $scheme = lc($uri->scheme // '');
     return $uri->as_string unless $scheme eq 'http' || $scheme eq 'https';
-    my $url = $uri->as_string;
-    $url =~ s/"/&quot;/g;
-    $url =~ s/'/&#39;/g;
-    $url =~ s/</&lt;/g;
-    $url =~ s/>/&gt;/g;
+    my $url = _escape_url($uri->as_string);
     my $title;
     if (Wing->config->get('content_filter/fetch_link_titles')) {
         $title = fetch_link_title($uri);
@@ -201,14 +236,11 @@ sub format_link {
 
 sub format_image {
     my $uri = shift;
+    my $scheme = lc($uri->scheme // '');
+    return $uri->as_string unless $scheme eq 'http' || $scheme eq 'https';
     my @segments = $uri->path_segments;
     my $alt = escape_attribute($segments[-1]);
-    my $url = $uri->as_string;
-    $url =~ s/&(?!amp;|lt;|gt;|quot;|#39;)/&amp;/g;
-    $url =~ s/"/&quot;/g;
-    $url =~ s/'/&#39;/g;
-    $url =~ s/</&lt;/g;
-    $url =~ s/>/&gt;/g;
+    my $url = _escape_url($uri->as_string);
     return '<img src="'.$url.'" alt="'.$alt.'" class="img-responsive">';
 }
 

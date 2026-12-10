@@ -100,14 +100,22 @@ If you need to pass additional object-specific options to the object, pass them 
 =cut
 
 sub _is_sortable_column {
-    my ($source, $col, $is_admin) = @_;
+    my ($source, $col, $is_admin, $allow_private) = @_;
     return 0 unless defined $source && defined $col && $source->has_column($col);
     return 1 if $is_admin;
     return 1 if $col eq 'id';
     my $class = $source->result_class;
     my @visible;
-    push @visible, @{$class->public_params}  if $class->can('public_params');
-    push @visible, @{$class->private_params} if $class->can('private_params');
+    push @visible, @{$class->public_params} if $class->can('public_params');
+    if ($allow_private) {
+        if ($class->can('does') && $class->does('Wing::Role::Result::User')) {
+            # On User lists, private fields like email, last_ip, facebook_token, and admin belong to other users; only username is safe to sort by.
+            push @visible, 'username';
+        }
+        elsif ($class->can('private_params')) {
+            push @visible, @{$class->private_params};
+        }
+    }
     return is_in($col, \@visible) ? 1 : 0;
 }
 
@@ -149,7 +157,7 @@ sub validate_list_params {
             if ($entry =~ m/\A(?:([a-zA-Z0-9_]+)\.)?([a-zA-Z0-9_]+)\z/) {
                 my ($rel, $col) = ($1, $2);
                 if (!defined $rel || $rel eq 'me') {
-                    if (_is_sortable_column($source, $col, $is_admin)) {
+                    if (_is_sortable_column($source, $col, $is_admin, 1)) {
                         push @kept, $entry;
                         next;
                     }
@@ -159,7 +167,7 @@ sub validate_list_params {
                     my $accessor = $rel_info && $rel_info->{attrs} ? ($rel_info->{attrs}{accessor} // '') : '';
                     if ($accessor ne 'multi') {
                         my $rel_source = $source->related_source($rel);
-                        if (_is_sortable_column($rel_source, $col, $is_admin)) {
+                        if (_is_sortable_column($rel_source, $col, $is_admin, 0)) {
                             push @kept, $entry;
                             next;
                         }

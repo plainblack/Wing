@@ -108,6 +108,34 @@ test_psgi $app, sub {
         Cookie => 'session_id='.$alpha_session->id);
     is $bad_ipp->code, 442, 'negative _items_per_page returns 442';
 
+    # Non-admin _order_by=email on User is dropped and logged
+    @warns = ();
+    {
+        no warnings 'redefine';
+        my $orig_warn = Wing->log->can('warn');
+        local *Log::Log4perl::Logger::warn = sub {
+            push @warns, $_[1];
+            return $orig_warn->(@_);
+        };
+        my $res = $request->(GET 'http://localhost/api/user?_order_by=email',
+            Cookie => 'session_id='.$alpha_session->id);
+        is $res->code, 200, 'non-admin _order_by=email on /api/user drops sort cleanly';
+    }
+    ok scalar(grep { /LIST PARAM dropped: order_by=email/ } @warns), 'logged LIST PARAM dropped for non-admin _order_by=email on User';
+
+    # Non-admin parent sort on private column (user.email) is dropped and logged
+    @warns = ();
+    {
+        no warnings 'redefine';
+        my $orig_warn = Wing->log->can('warn');
+        local *Log::Log4perl::Logger::warn = sub {
+            push @warns, $_[1];
+            return $orig_warn->(@_);
+        };
+        Wing->db->resultset('APIKey')->format_list(order_by => 'user.email', current_user => $alpha);
+    }
+    ok scalar(grep { /LIST PARAM dropped: order_by=user\.email/ } @warns), 'logged LIST PARAM dropped for private parent column user.email';
+
     # SSO admin session cannot sort by hidden password column
     my $admin_sso = $admin->start_session({ sso => 1 });
     @warns = ();
@@ -123,6 +151,15 @@ test_psgi $app, sub {
         is $sso_res->code, 200, 'SSO admin _order_by=password drops sort cleanly';
     }
     ok scalar(grep { /LIST PARAM dropped: order_by=password/ } @warns), 'SSO admin session cannot bypass _order_by column validation';
+
+    my $sso_not_me = $request->(GET 'http://localhost/api/user-not-me?_order_by=email',
+        Cookie => 'session_id='.$admin_sso->id);
+    is $sso_not_me->code, 200, 'SSO admin /api/user-not-me?_order_by=email returns 200';
+    my $sso_ids = [map { $_->{id} } @{decode_json($sso_not_me->content)->{result}{items}}];
+    my ($sso_a) = grep { $sso_ids->[$_] eq $alpha->id } 0..$#$sso_ids;
+    my ($sso_z) = grep { $sso_ids->[$_] eq $zeta->id }  0..$#$sso_ids;
+    ok defined($sso_a) && defined($sso_z) && $sso_a < $sso_z,
+        'SSO admin /api/user-not-me?_order_by=email stays in username order (aaa-user before zzz-user)';
 
     # Invalid _include_related_objects is dropped cleanly without 500
     @warns = ();

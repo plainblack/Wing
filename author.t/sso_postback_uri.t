@@ -43,6 +43,8 @@ ok !Wing::SSO::postback_allowed($restricted_key, 'https://evil.example.com/callb
 ok !Wing::SSO::postback_allowed($restricted_key, 'http://app.example.com/callback'), 'mismatched scheme rejected';
 ok !Wing::SSO::postback_allowed($restricted_key, 'https://app.example.com:8443/callback'), 'mismatched port rejected';
 ok !Wing::SSO::postback_allowed($restricted_key, 'https://app.example.com@evil.example.com/cb'), 'userinfo spoof rejected';
+ok !Wing::SSO::postback_allowed($restricted_key, 'https://evil.com\\@app.example.com/cb'), 'backslash parser differential rejected';
+ok !Wing::SSO::postback_allowed($restricted_key, 'https://user@app.example.com/cb'), 'userinfo on matching host rejected';
 ok !Wing::SSO::postback_allowed($restricted_key, 'javascript:alert(1)'), 'javascript scheme rejected';
 
 ok Wing::SSO::postback_allowed($unrestricted_key, 'native'), 'native allowed for key with blank uri';
@@ -74,6 +76,10 @@ test_psgi $app, sub {
     # Mismatched scheme returns 442
     my $bad_scheme = $request->(GET 'http://localhost/sso?api_key_id='.$restricted_key->id.'&postback_uri=http://app.example.com/cb', Cookie => $cookie);
     is $bad_scheme->code, 442, 'GET /sso with mismatched scheme returns 442';
+
+    # Backslash bypass returns 442
+    my $bad_backslash = $request->(GET 'http://localhost/sso?api_key_id='.$restricted_key->id.'&postback_uri=https://evil.com%5C@app.example.com/cb', Cookie => $cookie);
+    is $bad_backslash->code, 442, 'GET /sso with backslash host differential returns 442';
 
     # Mismatched port returns 442
     my $bad_port = $request->(GET 'http://localhost/sso?api_key_id='.$restricted_key->id.'&postback_uri=https://app.example.com:8443/cb', Cookie => $cookie);

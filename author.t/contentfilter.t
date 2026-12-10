@@ -30,16 +30,40 @@ my $find_link_in_text = "foo $link bar";
 }
 is $find_link_in_text, 'foo <a href="'.$link.'" target="_new" rel="noopener" title="Links to external site: 127.0.0.1">'.$link.' <small><span class="glyphicon glyphicon-new-window"></span></small></a> bar', 'can find links embedded in text without fetching titles';
 
-# When explicitly opted in, title fetching works and escapes HTML/quotes without running {{ }}
+# When explicitly opted in, title fetching enforces SSRF validation, pins IP, and escapes HTML/quotes without running {{ }}
 Wing->config->set('content_filter/fetch_link_titles', 1);
-my $fetched_link_text = "foo $link bar";
-Wing::ContentFilter::find_and_format_uris(\$fetched_link_text, {links => 1});
+{
+    my $lwp_calls = 0;
+    no warnings qw(redefine once);
+    local *LWP::UserAgent::get = sub { $lwp_calls++; die "should not fetch IMDS" };
+    my $imds = 'see http://169.254.169.254/latest/meta-data/ here';
+    Wing::ContentFilter::find_and_format_uris(\$imds, {links => 1});
+    is $lwp_calls, 0, 'opt-in fetch_link_titles still blocks SSRF to metadata IP';
+}
+Wing->config->set('webhooks/allowed_ports', [80, 443, $server->port]);
+my $fetched_link_text = "foo http://linked.example.test:".$server->port."/help bar";
+{
+    require Wing::Role::Result::WebHook;
+    no warnings qw(redefine once);
+    local *Wing::Role::Result::WebHook::_resolve_host = sub { return ('127.0.0.1'); };
+    local *Wing::Role::Result::WebHook::is_blocked_ip = sub { return 0; };
+    Wing::ContentFilter::find_and_format_uris(\$fetched_link_text, {links => 1});
+}
+Wing->config->delete('webhooks/allowed_ports');
 Wing->config->delete('content_filter/fetch_link_titles');
 like $fetched_link_text, qr{rel="noopener"}, 'fetched external link has rel="noopener"';
 like $fetched_link_text, qr{</small></a>}, 'fetched external link closes small before a';
 unlike $fetched_link_text, qr{<a name=}, 'fetched title does not expand {{...}} anchors';
 like $fetched_link_text, qr{Linked \{\{x&quot; onmouseover=&quot;y\}\} page}, 'fetched title escapes quotes';
 undef $server;
+
+my $ftp_img = 'ftp://internal.example.com/secret.png';
+Wing::ContentFilter::find_and_format_uris(\$ftp_img, {images => 1, links => 1});
+unlike $ftp_img, qr{<img\b}, 'non-http(s) image URI does not render as <img>';
+
+my $bare_video = 'https://youtu.be and https://vimeo.com';
+Wing::ContentFilter::find_and_format_uris(\$bare_video, {youtube => 1, vimeo => 1});
+unlike $bare_video, qr{<iframe\b}, 'bare youtu.be and vimeo.com without path do not embed';
 
 my $non_http_links = 'ftp://example.com/file.txt and mailto:user@example.com and tel:+15551234';
 ok eval { Wing::ContentFilter::find_and_format_uris(\$non_http_links, {youtube => 1, vimeo => 1, links => 1}); 1 }, 'hostless URIs (mailto:, tel:) do not die';

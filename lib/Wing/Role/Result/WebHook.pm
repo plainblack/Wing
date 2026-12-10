@@ -191,8 +191,12 @@ sub is_blocked_ip {
         if ($w[0] == 0x0064 && $w[1] == 0xff9b && $w[2] == 0 && $w[3] == 0 && $w[4] == 0 && $w[5] == 0) {
             return _is_blocked_ipv4_int(($w[6] << 16) | $w[7]);
         }
+        # 64:ff9b:1::/48 NAT64 local-use prefix (RFC 8215)
+        return 1 if $w[0] == 0x0064 && $w[1] == 0xff9b && $w[2] == 0x0001;
         # 100::/64 discard-only
         return 1 if $w[0] == 0x0100 && $w[1] == 0 && $w[2] == 0 && $w[3] == 0;
+        # 2001:2::/48 benchmarking
+        return 1 if $w[0] == 0x2001 && $w[1] == 0x0002 && $w[2] == 0;
         # 2001:db8::/32 documentation
         return 1 if $w[0] == 0x2001 && $w[1] == 0x0db8;
         # 2001::/32 Teredo, 2001:10::/28 & 2001:20::/28 ORCHID
@@ -295,6 +299,12 @@ around describe => sub {
 before insert => sub {
     my $self = shift;
     validate_callback_uri($self->callback_uri);
+};
+
+before update => sub {
+    my $self = shift;
+    my %dirty = $self->get_dirty_columns;
+    validate_callback_uri($dirty{callback_uri}) if exists $dirty{callback_uri};
 };
 
 after insert => sub {

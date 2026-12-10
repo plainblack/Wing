@@ -170,11 +170,13 @@ sub postback_allowed {
     my ($api_key, $postback_uri) = @_;
     return 0 unless defined $postback_uri && !ref $postback_uri && length $postback_uri;
     return 1 if $postback_uri eq 'native';
-    return 0 if $postback_uri =~ m/[\x00-\x1f\x7f]/;
+    # Reject control characters and backslashes (browsers normalize '\' to '/', creating parser differentials with URI.pm).
+    return 0 if $postback_uri =~ m/[\x00-\x1f\x7f\\]/;
     my $uri = URI->new($postback_uri);
     my $scheme = lc($uri->scheme // '');
     return 0 unless $scheme eq 'http' || $scheme eq 'https';
     return 0 unless $uri->can('host') && defined $uri->host && length $uri->host;
+    return 0 if $uri->can('userinfo') && defined $uri->userinfo;
     my $registered = defined $api_key ? $api_key->uri : undef;
     if (defined $registered && $registered =~ m/\S/) {
         my $reg_uri = URI->new($registered);
