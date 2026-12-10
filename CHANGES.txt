@@ -5,6 +5,7 @@ with respect to new features and compatibility changes.
 ==========================================================
 
 2026-12-10
+ * Require edit authorization (or matching field privilege) before Wing::Role::Result::Parent mutates or clears a stored record's parent ID in verify_posted_params, skip unchanged parent IDs and unauthorized admin/read-only parent fields, reject non-scalar parent IDs before comparison, and fix the broken required/unique null-clearing check to use is_in().
  * Prevent an infinite loop in Wing::Role::Result::Comment::unlike when a user unlikes a comment they have not liked (or unlikes twice), which previously spun the worker at 100% CPU indefinitely.
 
 2026-12-09

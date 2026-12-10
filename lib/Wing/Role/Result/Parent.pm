@@ -35,13 +35,32 @@ sub wing_parent_field {
             });
         }
         $class->meta->add_before_method_modifier(verify_posted_params => sub {
-            my ($self, $params, $current_user) = @_;
+            my ($self, $params, $current_user, $tracer) = @_;
             if (exists $params->{$id}) {
-                if (! defined $params->{$id} && $options->{edit} !~ [qw(required unique)]) {
+                ouch(442, $id.' must be a single id, not a list or an object.', $id) if ref $params->{$id};
+                my $edit = $options->{edit};
+                return unless defined $edit && is_in($edit, [qw(postable required unique admin)]);
+                my $is_admin = defined $current_user && $current_user->is_admin;
+                my $has_privilege = exists $options->{check_privilege}
+                    && $self->check_privilege_method($options->{check_privilege}, $current_user);
+                return if $edit eq 'admin' && ! $is_admin && ! $has_privilege;
+                if ($self->in_storage) {
+                    my $current_id = $self->get_column($id);
+                    if (defined $current_id && defined $params->{$id}) {
+                        return if $current_id eq $params->{$id};
+                    }
+                    elsif (! defined $current_id && ! defined $params->{$id}) {
+                        return;
+                    }
+                    unless ($is_admin || $has_privilege) {
+                        ouch(450, 'Insufficient privileges for '.$self->wing_object_name.'.', $id)
+                            unless $self->can_edit($current_user, $tracer);
+                    }
+                }
+                if (! defined $params->{$id} && ! is_in($edit, [qw(required unique)])) {
                     $self->$id(undef);
                 }
                 else {
-                    ouch(442, $id.' must be a single id, not a list or an object.', $id) if ref $params->{$id};
                     ouch(441, $id.' is required.', $id) unless $params->{$id};
                     my $object = $self->result_source->schema->resultset($options->{related_class})->find($params->{$id});
                     ouch(440, $id.' not found.') unless defined $object;
