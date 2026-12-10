@@ -198,4 +198,71 @@ $victim_idea_1->verify_posted_params({ merged_into_id => undef }, $victim);
 $victim_idea_1->update;
 is $victim_idea_1->merged_into_id, undef, 'owner can clear optional parent back to undef';
 
+# Read-only (no edit / edit => undef) and edit => 'admin' parents are ignored for non-admins on BOTH create and update
+{
+    package TestParentEditModes;
+    use Moose;
+    use Wing::Perl;
+    extends 'Wing::DB::Result';
+    with 'Wing::Role::Result::Field';
+    with 'Wing::Role::Result::Parent';
+
+    __PACKAGE__->wing_parent(
+        admin_owner => {
+            view          => 'private',
+            edit          => 'admin',
+            related_class => 'TestWing::DB::Result::User',
+            skip_owner_check => 1,
+        }
+    );
+    __PACKAGE__->wing_parent(
+        readonly_owner => {
+            view          => 'public',
+            edit          => undef,
+            related_class => 'TestWing::DB::Result::User',
+            skip_owner_check => 1,
+        }
+    );
+    __PACKAGE__->wing_finalize_class(table_name => 'test_parent_edit_modes_virtual');
+    sub can_edit { 1 }
+    no Moose;
+    __PACKAGE__->meta->make_immutable(inline_constructor => 0);
+}
+
+my $schema = Wing->db;
+$schema->register_class('TestParentEditModes', 'TestParentEditModes');
+
+my $unsaved_modes = $schema->resultset('TestParentEditModes')->new_result({
+    admin_owner_id    => $victim->id,
+    readonly_owner_id => $victim->id,
+});
+$unsaved_modes->verify_posted_params({
+    admin_owner_id    => $attacker->id,
+    readonly_owner_id => $attacker->id,
+}, $victim);
+is $unsaved_modes->admin_owner_id, $victim->id, 'non-admin create ignores admin-only parent id';
+is $unsaved_modes->readonly_owner_id, $victim->id, 'non-admin create ignores edit => undef read-only parent id';
+
+$unsaved_modes->verify_posted_params({
+    admin_owner_id    => undef,
+    readonly_owner_id => undef,
+}, $victim);
+is $unsaved_modes->admin_owner_id, $victim->id, 'non-admin create cannot clear admin-only parent id with undef';
+is $unsaved_modes->readonly_owner_id, $victim->id, 'non-admin create cannot clear read-only parent id with undef';
+
+$unsaved_modes->in_storage(1);
+$unsaved_modes->verify_posted_params({
+    admin_owner_id    => $attacker->id,
+    readonly_owner_id => $attacker->id,
+}, $victim);
+is $unsaved_modes->admin_owner_id, $victim->id, 'non-admin update ignores admin-only parent id';
+is $unsaved_modes->readonly_owner_id, $victim->id, 'non-admin update ignores edit => undef read-only parent id';
+
+$unsaved_modes->verify_posted_params({
+    admin_owner_id    => $attacker->id,
+    readonly_owner_id => $attacker->id,
+}, $admin);
+is $unsaved_modes->admin_owner_id, $attacker->id, 'admin update can set admin-only parent id';
+is $unsaved_modes->readonly_owner_id, $victim->id, 'admin update still ignores edit => undef read-only parent id';
+
 done_testing;
