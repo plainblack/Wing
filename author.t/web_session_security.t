@@ -83,8 +83,17 @@ test_psgi $app, sub {
     my $reset = $request->(POST 'http://localhost/account/reset-password-code', Origin => 'https://app.example',
         Content => [code => $code, password1 => 'reset-password', password2 => 'reset-password']);
     is $reset->code, 302, 'cross-origin password reset establishes session';
+    my $reset_replay = $request->(POST 'http://localhost/account/reset-password-code',
+        Content => [code => $code, password1 => 'second-password', password2 => 'second-password']);
+    is $reset_replay->code, 200, 'password reset code cannot be reused';
+    ok !Wing->cache->get('password_reset'.$code), 'consumed reset code is removed from cache';
+    ok !$reset_replay->header('Set-Cookie'), 'reused reset code issues no session';
     my $reset_login = $request->(POST 'http://localhost/login', Content => [login => $user->username, password => 'reset-password']);
     is $reset_login->code, 302, 'reset password persists and can log in';
+
+    Wing->cache->set('2factor-verify-'.$user->id, 'once-token', 60 * 30);
+    ok $user->verify_secondary_auth('once-token'), 'valid secondary auth token verifies once';
+    ok !$user->verify_secondary_auth('once-token'), 'secondary auth token cannot be replayed';
     my $allowed = $request->(POST 'https://localhost/login',
         Content => [login => $user->username, password => 'reset-password']);
     is $allowed->code, 302, 'HTTPS login succeeds';

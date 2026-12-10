@@ -233,5 +233,36 @@ my $debug_warnings = '';
 }
 is $debug_warnings, '', 'non-forking reload never attempts to reap itself';
 is_deeply \@targets, [], 'non-forking reload never signals itself';
+
+# Ensure each forked wingman.pl worker reseeds Perl's PRNG after fork().
+{
+    my $seeded = rand();
+    pipe(my $rng_read, my $rng_write) or die $!;
+    my $runs = 0;
+    no warnings qw(redefine once);
+    local *Parallel::ForkManager::start = sub {
+        $manager = $_[0];
+        if ($runs >= 2) {
+            $manager->wait_all_children;
+            die "rng workers complete\n";
+        }
+        ++$runs;
+        return $start->(@_);
+    };
+    local *Wingman::new = sub {
+        close $rng_read;
+        print $rng_write rand(), "\n";
+        close $rng_write;
+        POSIX::_exit(0);
+    };
+    eval { $Daemon::Control::config->{program}->() };
+    POSIX::sigprocmask(POSIX::SIG_SETMASK(), POSIX::SigSet->new);
+    is $@, "rng workers complete\n", 'ran two forked wingman.pl workers through the child body';
+    close $rng_write;
+    my @values = map { chomp; $_ } <$rng_read>;
+    close $rng_read;
+    is scalar(@values), 2, 'collected rand() values from both forked workers';
+    isnt $values[0], $values[1], 'forked wingman.pl workers reseed Perl rand() independently';
+}
 alarm 0;
 done_testing;

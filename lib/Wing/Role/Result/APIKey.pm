@@ -6,7 +6,7 @@ use Moose::Role;
 with 'Wing::Role::Result::Field';
 with 'Wing::Role::Result::UserControlled';
 with 'Wing::Role::Result::Child';
-use String::Random qw(random_string);
+use Crypt::PRNG ();
 
 =head1 NAME
 
@@ -107,7 +107,7 @@ around describe => sub {
 
 before insert => sub {
     my $self = shift;
-    $self->private_key(random_string('ssssssssssssssssssssssssssssssssssss'));
+    $self->private_key(Crypt::PRNG::random_string(36));
 };
 
 sub edit_uri {

@@ -9,7 +9,7 @@ use DateTime;
 use Data::GUID;
 use Ouch;
 use Moose::Role;
-use String::Random qw(random_string);
+use Crypt::PRNG ();
 use Crypt::JWT qw(encode_jwt);
 with 'Wing::Role::Result::Field';
 with 'Wing::Role::Result::DateTimeField';
@@ -442,7 +442,7 @@ sub has_secondary_auth_token {
 
 sub email_secondary_auth_verification {
     my ($self, $redirect) = @_;
-    my $verify = random_string('ssssssss');
+    my $verify = Crypt::PRNG::random_string(8);
     Wing->cache->set('2factor-verify-'.$self->id, $verify, 60 * 30);
     eval {
         $self->send_templated_email('secondary_auth', { token => $verify, redirect => $redirect });
@@ -454,7 +454,10 @@ sub email_secondary_auth_verification {
 
 sub verify_secondary_auth {
     my ($self, $token) = @_;
-    if (defined $token && $token ne "" && $token eq Wing->cache->get('2factor-verify-'.$self->id)) {
+    my $cache = Wing->cache;
+    my $stored = $cache->get('2factor-verify-'.$self->id);
+    if (defined $token && length $token && defined $stored && $token eq $stored) {
+        $cache->remove('2factor-verify-'.$self->id);
         return $self->mark_secondary_auth_verified;
     }
     return 0;
@@ -532,7 +535,7 @@ sub is_password_valid {
 
 sub encrypt_and_set_password {
     my ($self, $password) = @_;
-    my $salt = String::Random->new->randpattern('ssssssssssssssss');
+    my $salt = Crypt::PRNG::random_string(16);
     $self->password($self->encrypt($password, $salt));
     $self->password_salt($salt);
     $self->password_type('bcrypt');
@@ -608,7 +611,7 @@ sub send_templated_email {
 sub generate_password_reset_code {
     my $self = shift;
     ouch 442, 'User is permanently deactivated' if $self->permanently_deactivated;
-    my $code = random_string('ssssssssssssssssssssssssssssssssssss');
+    my $code = Crypt::PRNG::random_string(36);
     Wing->cache->set('password_reset'.$code, $self->id, 60 * 60 * 24);
     return $code;
 }

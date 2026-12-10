@@ -184,7 +184,91 @@ PERL
                 Content => [code => $code, password1 => 'new-password', password2 => 'new-password']);
             is $reset->code, 302, 'the web process accepts the code issued by a separate worker';
             ok $reset->header('Set-Cookie'), 'redeeming the code still issues a session';
+            my $replay = $request->(POST 'http://localhost/account/reset-password-code',
+                Content => [code => $code, password1 => 'replay-password', password2 => 'replay-password']);
+            is $replay->code, 200, 'reusing a consumed reset code is rejected';
+            ok !Wing->cache->get('password_reset'.$code), 'consumed reset code is removed from cache';
+            ok !$replay->header('Set-Cookie'), 'reusing a consumed reset code issues no session';
+            ok $user->get_from_storage->is_password_valid('new-password'), 'reusing a consumed reset code does not overwrite the password';
         }
+    };
+    subtest 'forked workers issue distinct single-use codes per user and clear secondary auth' => sub {
+        my $user_a = $users->create({username => 'reset-fork-a', email => 'reset-fork-a@example.invalid'});
+        my $user_b = $users->create({username => 'reset-fork-b', email => 'reset-fork-b@example.invalid'});
+        is $submit->($user_a->email, '192.0.2.36')->code, 302, 'queued first user reset';
+        is $submit->($user_b->email, '192.0.2.36')->code, 302, 'queued second user reset';
+
+        my $forked_worker = <<'PERL';
+use strict;
+use warnings;
+use Wing;
+use Wingman;
+use Parallel::ForkManager;
+use JSON qw(encode_json);
+
+my $config = Wing->config->config;
+$config->{mkits} = "$ENV{WING_HOME}/var/init/var/mkits/";
+$config->{smtp} = {host => 'smtp.example.invalid'};
+
+# Reproduce wingman.pl parent state where Perl's PRNG is seeded before forking workers.
+my $seeded = rand();
+my $pfm = Parallel::ForkManager->new(1);
+my @sent;
+$pfm->run_on_finish(sub {
+    my ($pid, $exit, $ident, $sig, $dump, $data) = @_;
+    push @sent, $data if defined $data;
+});
+
+for (1 .. 2) {
+    my $pid = $pfm->start;
+    next if $pid;
+    my $sent;
+    no warnings 'redefine';
+    local *Email::Sender::Simple::send = sub {
+        my $mail = $_[1];
+        my ($code) = map { $_->body_str =~ /[?]code=([a-zA-Z0-9.\/]{36})/ } $mail->subparts;
+        $sent = {to => $mail->header('To'), code => $code};
+        return 1;
+    };
+    my $queue = Wingman->new;
+    my $job = $queue->reserve(5);
+    $job->run if $job;
+    $queue->disconnect;
+    $pfm->finish(0, $sent);
+}
+$pfm->wait_all_children;
+print encode_json(\@sent);
+PERL
+        open my $pipe, '-|', $^X, "-I$ENV{WING_HOME}/lib", "-I$ENV{WING_APP}/lib", '-e', $forked_worker
+            or die "Cannot start forked reset workers: $!";
+        my $sent = decode_json(do { local $/; <$pipe> });
+        ok close $pipe, 'forked reset manager exited cleanly';
+        my %codes = map { $_->{to} => $_->{code} } @$sent;
+        my ($code_a, $code_b) = @codes{$user_a->email, $user_b->email};
+        ok defined $code_a && length($code_a) == 36, 'first forked worker issued a 36-char code';
+        ok defined $code_b && length($code_b) == 36, 'second forked worker issued a 36-char code';
+        isnt $code_a, $code_b, 'consecutive forked workers never issue the same reset code';
+        is(Wing->cache->get('password_reset'.$code_a), $user_a->id, 'first code maps to first user');
+        is(Wing->cache->get('password_reset'.$code_b), $user_b->id, 'second code maps to second user');
+
+        $user_a->mark_secondary_auth_verified;
+        ok $user_a->has_secondary_auth_token, 'first user has secondary auth before reset';
+        my $reset_a = $request->(POST 'http://localhost/account/reset-password-code',
+            Content => [code => $code_a, password1 => 'fork-pass-a', password2 => 'fork-pass-a']);
+        is $reset_a->code, 302, 'first user reset succeeds';
+        my ($sid_a) = ($reset_a->header('Set-Cookie') // '') =~ /session_id=([^;]+)/;
+        ok $sid_a, 'first user reset issues a session cookie';
+        is(Wing::Session->new(id => $sid_a, db => Wing->db)->user_id, $user_a->id,
+            'first user reset logs into first user, not second user');
+        ok !$user_a->has_secondary_auth_token, 'password reset clears prior secondary auth verification';
+
+        my $reset_b = $request->(POST 'http://localhost/account/reset-password-code',
+            Content => [code => $code_b, password1 => 'fork-pass-b', password2 => 'fork-pass-b']);
+        is $reset_b->code, 302, 'second user reset still succeeds with its own code';
+        my ($sid_b) = ($reset_b->header('Set-Cookie') // '') =~ /session_id=([^;]+)/;
+        ok $sid_b, 'second user reset issues a session cookie';
+        is(Wing::Session->new(id => $sid_b, db => Wing->db)->user_id, $user_b->id,
+            'second user reset logs into second user');
     };
 });
 $queue->disconnect;

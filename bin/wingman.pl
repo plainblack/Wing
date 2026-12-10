@@ -78,6 +78,8 @@ my $config = {
             if ($pid != 0) {    # Parent process
                 next;
             }
+            # Reseed Perl's PRNG per worker so plugins using rand() do not share the manager's sequence.
+            srand();
             my $wingman = Wingman->new;
             $wingman->watch_only(scalar @tubes ? @tubes : Wing->config->get('wingman/beanstalkd/default_tube'));
             $wingman->reserve->run;

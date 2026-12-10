@@ -84,6 +84,7 @@ Template::Plugin::JSON::Escape \
 Data::Structure::Util \
 Text::Demoroniser \
 Crypt::Mac::HMAC \
+CryptX \
 AWS::SNS::Verify
 
 # Needed only by the author tests in author.t.
@@ -95,5 +96,4 @@ HTTP::CookieJar \
 HTTP::Server::Simple::PSGI \
 'Test::WWW::Mechanize::Dancer@0.0100' \
 DBD::SQLite \
-JSON \
-CryptX
+JSON

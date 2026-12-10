@@ -4,6 +4,9 @@ This file tracks the changes to Wing over time. Especially
 with respect to new features and compatibility changes.
 ==========================================================
 
+2026-12-09
+ * Generate password reset codes, secondary authentication tokens, bcrypt salts, SSO IDs, and API private keys with fork-safe Crypt::PRNG instead of Perl's rand()-backed String::Random, and reseed Perl's PRNG with srand() in each forked wingman.pl worker so consecutive background jobs never share a PRNG sequence or overwrite each other's password reset codes. Make password reset codes and secondary authentication tokens single-use, and clear secondary authentication verification on password reset.
+
 Unreleased
  * Password reset requests and developer session creation require the Memcached::Fast cache driver. Configure the web and Wingman processes to use the same servers, namespace and serializer. Register the SendPasswordReset job on both processes and start the worker before enabling the new handler. Update existing apps' copied views/account/reset-password-code.tt with the conditional confirmation text. Developer session clients receive error 454 for invalid credentials and 429 for anonymous throttling.
 

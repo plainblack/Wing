@@ -2,7 +2,7 @@ package Wing::SSO;
 
 use Moose;
 use Wing::Perl;
-use String::Random qw(random_string);
+use Crypt::PRNG ();
 use Wing::Util qw/is_in/;
 
 has db => (
@@ -14,9 +14,7 @@ has id => (
     is      => 'ro',
     lazy    => 1,
     default => sub {
-        my $foo = String::Random->new;
-        $foo->{'A'} = [ 'A'..'Z', 'a'..'z', 0..9 ];
-        return $foo->randpattern('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
+        return Crypt::PRNG::random_string(36);
     },
 );
 

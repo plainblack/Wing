@@ -8,7 +8,7 @@ use Wing::Web;
 use Wing::SSO;
 use Wing::Client;
 use Facebook::OpenGraph;
-use String::Random qw(random_string);
+use Crypt::PRNG ();
 use Wing::Captcha;
 use Wing::Password;
 use Wingman;
@@ -179,7 +179,7 @@ post '/account/apikey' => sub {
         return redirect '/account/apikeys?error_message='.bleep;
     }
     else {
-        $object->private_key(random_string('ssssssssssssssssssssssssssssssssssss'));
+        $object->private_key(Crypt::PRNG::random_string(36));
         $object->insert;
         return redirect '/account/apikeys?success_message=Created successfully.';
     }
@@ -331,24 +331,34 @@ get '/account/reset-password-code' => sub {
 };
 
 post '/account/reset-password-code' => sub {
-    return template 'account/reset-password-code', {error_message => 'You must supply a reset code.'} unless params->{code};
-    return template 'account/reset-password-code', {error_message => 'You must supply a new password.'} unless params->{password1};
-    if (params->{password1} ne params->{password2}) {
+    refuse_foreign_sso();
+    my $code = string_param('code');
+    my $password1 = string_param('password1');
+    my $password2 = string_param('password2');
+    return template 'account/reset-password-code', {error_message => 'You must supply a reset code.'} unless defined $code && length $code;
+    return template 'account/reset-password-code', {error_message => 'You must supply a new password.'} unless defined $password1 && length $password1;
+    if (!defined $password2 || $password1 ne $password2) {
         return template 'account/reset-password-code', {error_message => 'The passwords you typed do not match.'};
     }
 
-    my $user_id = Wing->cache->get('password_reset'.params->{code});
+    my $cache = Wing->cache;
+    my $cache_key = 'password_reset'.$code;
+    my $user_id = $cache->get($cache_key);
     unless ($user_id) {
         return template 'account/reset-password-code', {error_message => 'That is an invalid code.'};
     }
     my $user = site_db()->resultset('User')->find($user_id);
     unless (defined $user) {
+        $cache->remove($cache_key);
         return template 'account/reset-password-code', {error_message => 'The user attached to that code no longer exists.'};
     }
     if ($user->permanently_deactivated) {
+        $cache->remove($cache_key);
         return template 'account/reset-password', {error_message => 'Account permanently deactivated.'};
     }
-    $user->encrypt_and_set_password(params->{password1});
+    $cache->remove($cache_key);
+    $cache->remove('2factor-verified-'.$user->id);
+    $user->encrypt_and_set_password($password1);
     return login($user);
 };
 
