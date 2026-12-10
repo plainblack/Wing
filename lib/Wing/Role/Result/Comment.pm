@@ -58,12 +58,12 @@ sub like {
 
 sub unlike {
     my ($self, $user_id) = @_;
+    return unless defined $user_id;
     my $likes = $self->likes || [];
-    my $index = 0;
-    $index++ until $likes->[$index] eq $user_id;
-    splice(@{$likes}, $index, 1);
-    $self->likes($likes);
-    $self->like_count(scalar @{$likes});
+    my @remaining = grep { defined $_ && $_ ne $user_id } @{$likes};
+    return if scalar(@remaining) == scalar(@{$likes});
+    $self->likes(\@remaining);
+    $self->like_count(scalar @remaining);
     $self->update;
 }
 

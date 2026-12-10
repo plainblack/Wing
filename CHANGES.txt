@@ -4,6 +4,9 @@ This file tracks the changes to Wing over time. Especially
 with respect to new features and compatibility changes.
 ==========================================================
 
+2026-12-10
+ * Prevent an infinite loop in Wing::Role::Result::Comment::unlike when a user unlikes a comment they have not liked (or unlikes twice), which previously spun the worker at 100% CPU indefinitely.
+
 2026-12-09
  * Generate password reset codes, secondary authentication tokens, bcrypt salts, SSO IDs, and API private keys with fork-safe Crypt::PRNG instead of Perl's rand()-backed String::Random, and reseed Perl's PRNG with srand() in each forked wingman.pl worker so consecutive background jobs never share a PRNG sequence or overwrite each other's password reset codes. Version password reset cache keys (password_reset_v2:) so any codes issued before this change are rejected on deploy, enforce atomic single-use redemption for password reset codes and secondary authentication tokens via Memcached::Fast, clear secondary authentication verification on password reset, and apply consistent non-empty password validation across reset and login routes.
 
