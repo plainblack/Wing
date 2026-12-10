@@ -3,6 +3,7 @@ use warnings;
 use Test::More import => ['!pass'];
 use Dancer ':syntax';
 use Wing;
+use Wing::Password;
 use Wing::Web;
 use Wing::Web::Account;
 use Wing::Web::Admin::User;
@@ -86,14 +87,69 @@ test_psgi $app, sub {
     my $reset_replay = $request->(POST 'http://localhost/account/reset-password-code',
         Content => [code => $code, password1 => 'second-password', password2 => 'second-password']);
     is $reset_replay->code, 200, 'password reset code cannot be reused';
-    ok !Wing->cache->get('password_reset'.$code), 'consumed reset code is removed from cache';
+    ok !Wing->cache->get(Wing::Password::reset_code_cache_key($code)), 'consumed reset code is removed from cache';
     ok !$reset_replay->header('Set-Cookie'), 'reused reset code issues no session';
     my $reset_login = $request->(POST 'http://localhost/login', Content => [login => $user->username, password => 'reset-password']);
     is $reset_login->code, 302, 'reset password persists and can log in';
 
+    # Reset and login accept the same non-empty passwords, including "0".
+    my $zero_user = $users->create({username => 'zero-pass-user', email => 'zero-pass@example.invalid'});
+    my $zero_code = $zero_user->generate_password_reset_code;
+    my $zero_reset = $request->(POST 'http://localhost/account/reset-password-code',
+        Content => [code => $zero_code, password1 => '0', password2 => '0']);
+    is $zero_reset->code, 302, 'reset accepts non-empty password "0"';
+    my $zero_login = $request->(POST 'http://localhost/login', Content => [login => $zero_user->username, password => '0']);
+    is $zero_login->code, 302, 'web login accepts password "0" saved by reset';
+    like $zero_login->header('Set-Cookie'), qr/session_id=/, 'web login with password "0" issues a session';
+
     Wing->cache->set('2factor-verify-'.$user->id, 'once-token', 60 * 30);
-    ok $user->verify_secondary_auth('once-token'), 'valid secondary auth token verifies once';
-    ok !$user->verify_secondary_auth('once-token'), 'secondary auth token cannot be replayed';
+    {
+        no warnings 'redefine';
+        local *Wing::Cache::remove = sub { return 1 };
+        ok $user->verify_secondary_auth('once-token'), 'valid secondary auth token verifies once';
+        ok !$user->verify_secondary_auth('once-token'), 'secondary auth token claim blocks concurrent replay even before removal';
+    }
+    Wing->cache->set('2factor-verify-'.$user->id, 'fail-token', 60 * 30);
+    {
+        no warnings 'redefine';
+        local *Wing::Cache::take_authentication_slot = sub { die "memcached down\n" };
+        ok !$user->verify_secondary_auth('fail-token'), 'secondary auth verification fails closed when atomic claim fails';
+    }
+    Wing->cache->set('2factor-verify-'.$user->id, 'race-2fa', 60 * 30);
+    {
+        my (@pipes, @writers);
+        for (1 .. 4) {
+            pipe(my $in_r, my $in_w) or die $!;
+            pipe(my $out_r, my $out_w) or die $!;
+            my $pid = fork();
+            die "Cannot fork 2fa racer: $!" unless defined $pid;
+            if ($pid == 0) {
+                close $in_w;
+                close $out_r;
+                open STDIN, '<&', $in_r or die $!;
+                open STDOUT, '>&', $out_w or die $!;
+                exec $^X, "-I$ENV{WING_HOME}/lib", "-I$ENV{WING_APP}/lib", '-e',
+                    'use Wing; my ($uid, $tok) = @ARGV; do { local $/; my $go = <STDIN> }; my $u = Wing->db->resultset("User")->find($uid); print($u->verify_secondary_auth($tok) ? "1\n" : "0\n");',
+                    $user->id, 'race-2fa';
+                die "exec failed: $!";
+            }
+            close $in_r;
+            close $out_w;
+            push @writers, $in_w;
+            push @pipes, [$pid, $out_r];
+        }
+        close $_ for @writers;
+        my $verified_count = 0;
+        for my $entry (@pipes) {
+            my ($pid, $out_r) = @$entry;
+            chomp(my $out = <$out_r> // '');
+            close $out_r;
+            waitpid $pid, 0;
+            is $?, 0, 'concurrent 2fa racer exited cleanly';
+            $verified_count += ($out eq '1' ? 1 : 0);
+        }
+        is $verified_count, 1, 'strictly one concurrent secondary auth verification succeeds';
+    }
     my $allowed = $request->(POST 'https://localhost/login',
         Content => [login => $user->username, password => 'reset-password']);
     is $allowed->code, 302, 'HTTPS login succeeds';

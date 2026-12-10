@@ -457,6 +457,14 @@ sub verify_secondary_auth {
     my $cache = Wing->cache;
     my $stored = $cache->get('2factor-verify-'.$self->id);
     if (defined $token && length $token && defined $stored && $token eq $stored) {
+        my $claimed = eval {
+            $cache->take_authentication_slot('2factor-verify-claim:'.$self->id.':'.$token, 1, 60 * 30);
+        };
+        if ($@) {
+            Wing->log->error('Could not claim secondary authentication token. Verify the Memcached::Fast configuration and connection.');
+            return 0;
+        }
+        return 0 unless $claimed;
         $cache->remove('2factor-verify-'.$self->id);
         return $self->mark_secondary_auth_verified;
     }
@@ -566,12 +574,13 @@ before verify_posted_params => sub {
         }
     }
     # password is not a postable field, so the parameter loop never checks who may set it
-    $self->can_edit($current_user) if $params->{password} && $self->in_storage;
-    if (defined $current_user && $current_user->is_admin && $params->{md5_password} && $params->{password}) {
+    my $has_password = defined $params->{password} && length $params->{password};
+    $self->can_edit($current_user) if $has_password && $self->in_storage;
+    if (defined $current_user && $current_user->is_admin && $params->{md5_password} && $has_password) {
         $self->password($params->{password});
         $self->password_type('md5');
     }
-    elsif ($params->{password}) {
+    elsif ($has_password) {
         $self->encrypt_and_set_password($params->{password});
     }
 };
@@ -612,7 +621,7 @@ sub generate_password_reset_code {
     my $self = shift;
     ouch 442, 'User is permanently deactivated' if $self->permanently_deactivated;
     my $code = Crypt::PRNG::random_string(36);
-    Wing->cache->set('password_reset'.$code, $self->id, 60 * 60 * 24);
+    Wing->cache->set(Wing::Password::reset_code_cache_key($code), $self->id, 60 * 60 * 24);
     return $code;
 }
 

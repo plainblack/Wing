@@ -3,6 +3,7 @@ use warnings;
 use Test::More import => ['!pass'];
 use Dancer ':syntax';
 use Wing;
+use Wing::Password;
 use Wing::Web::Account;
 use Wingman;
 use Plack::Test;
@@ -187,7 +188,7 @@ PERL
             my $replay = $request->(POST 'http://localhost/account/reset-password-code',
                 Content => [code => $code, password1 => 'replay-password', password2 => 'replay-password']);
             is $replay->code, 200, 'reusing a consumed reset code is rejected';
-            ok !Wing->cache->get('password_reset'.$code), 'consumed reset code is removed from cache';
+            ok !Wing->cache->get(Wing::Password::reset_code_cache_key($code)), 'consumed reset code is removed from cache';
             ok !$replay->header('Set-Cookie'), 'reusing a consumed reset code issues no session';
             ok $user->get_from_storage->is_password_valid('new-password'), 'reusing a consumed reset code does not overwrite the password';
         }
@@ -248,8 +249,8 @@ PERL
         ok defined $code_a && length($code_a) == 36, 'first forked worker issued a 36-char code';
         ok defined $code_b && length($code_b) == 36, 'second forked worker issued a 36-char code';
         isnt $code_a, $code_b, 'consecutive forked workers never issue the same reset code';
-        is(Wing->cache->get('password_reset'.$code_a), $user_a->id, 'first code maps to first user');
-        is(Wing->cache->get('password_reset'.$code_b), $user_b->id, 'second code maps to second user');
+        is(Wing->cache->get(Wing::Password::reset_code_cache_key($code_a)), $user_a->id, 'first code maps to first user');
+        is(Wing->cache->get(Wing::Password::reset_code_cache_key($code_b)), $user_b->id, 'second code maps to second user');
 
         $user_a->mark_secondary_auth_verified;
         ok $user_a->has_secondary_auth_token, 'first user has secondary auth before reset';
@@ -269,6 +270,111 @@ PERL
         ok $sid_b, 'second user reset issues a session cookie';
         is(Wing::Session->new(id => $sid_b, db => Wing->db)->user_id, $user_b->id,
             'second user reset logs into second user');
+    };
+    subtest 'legacy unversioned reset codes are rejected and concurrent redemption claims atomically' => sub {
+        my $target = $users->create({username => 'reset-atomic', email => 'reset-atomic@example.invalid'});
+        $target->encrypt_and_set_password('initial-atomic-pass')->update;
+
+        # Pre-fix unversioned keys must never be accepted after rollout.
+        my $legacy_code = 'LegacyPreFixCode00000000000000000001';
+        Wing->cache->set('password_reset'.$legacy_code, $target->id, 3600);
+        my $legacy_res = $request->(POST 'http://localhost/account/reset-password-code',
+            Content => [code => $legacy_code, password1 => 'legacy-hijack', password2 => 'legacy-hijack']);
+        is $legacy_res->code, 200, 'unversioned legacy reset code is rejected';
+        ok !$legacy_res->header('Set-Cookie'), 'unversioned legacy reset code issues no session';
+        ok $target->get_from_storage->is_password_valid('initial-atomic-pass'), 'legacy code leaves password unchanged';
+
+        # Even if a second request reads the token before the first removes it, only one claim can win.
+        my $race_code = $target->generate_password_reset_code;
+        {
+            no warnings 'redefine';
+            local *Wing::Cache::remove = sub { return 1 };
+            my $first = $request->(POST 'http://localhost/account/reset-password-code',
+                Content => [code => $race_code, password1 => 'winner-pass', password2 => 'winner-pass']);
+            my $second = $request->(POST 'http://localhost/account/reset-password-code',
+                Content => [code => $race_code, password1 => 'loser-pass', password2 => 'loser-pass']);
+            is $first->code, 302, 'first claimant succeeds';
+            ok $first->header('Set-Cookie'), 'first claimant receives session';
+            is $second->code, 200, 'second claimant is rejected even when token removal has not landed';
+            ok !$second->header('Set-Cookie'), 'second claimant receives no session';
+            ok $target->get_from_storage->is_password_valid('winner-pass'), 'second claimant cannot overwrite winner password';
+        }
+
+        # Real concurrent processes racing on the same reset code allow strictly one redemption.
+        my $parallel_code = $target->generate_password_reset_code;
+        my $racer = <<'PERL';
+use strict;
+use warnings;
+use Dancer ':syntax';
+use Wing;
+use Wing::Web::Account;
+use Plack::Test;
+use Dancer::Handler;
+use HTTP::Request::Common qw(POST);
+use JSON qw(encode_json);
+
+set show_errors => 0;
+set views => $ENV{WING_HOME}.'/var/init/views';
+set engines => {template_toolkit => {start_tag => '[%', end_tag => '%]'}};
+set template => 'template_toolkit';
+my ($code, $password) = @ARGV;
+# Wait for parent to close STDIN so all racers fire together.
+do { local $/; my $go = <STDIN> };
+my $res;
+test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
+    my $req = shift;
+    $res = $req->(POST 'http://localhost/account/reset-password-code',
+        Content => [code => $code, password1 => $password, password2 => $password]);
+});
+print encode_json({code => $res->code, has_cookie => ($res->header('Set-Cookie') ? 1 : 0), password => $password});
+PERL
+        my (@pipes, @writers);
+        for my $i (1 .. 4) {
+            pipe(my $in_r, my $in_w) or die $!;
+            pipe(my $out_r, my $out_w) or die $!;
+            my $pid = fork();
+            die "Cannot fork racer: $!" unless defined $pid;
+            if ($pid == 0) {
+                close $in_w;
+                close $out_r;
+                open STDIN, '<&', $in_r or die $!;
+                open STDOUT, '>&', $out_w or die $!;
+                exec $^X, "-I$ENV{WING_HOME}/lib", "-I$ENV{WING_APP}/lib", '-e', $racer, $parallel_code, "parallel-pass-$i";
+                die "exec failed: $!";
+            }
+            close $in_r;
+            close $out_w;
+            push @writers, $in_w;
+            push @pipes, [$pid, $out_r];
+        }
+        close $_ for @writers;
+        my @outcomes;
+        for my $entry (@pipes) {
+            my ($pid, $out_r) = @$entry;
+            my $raw = do { local $/; <$out_r> };
+            close $out_r;
+            waitpid $pid, 0;
+            is $?, 0, 'concurrent reset racer exited cleanly';
+            push @outcomes, decode_json($raw);
+        }
+        my @winners = grep { $_->{code} == 302 && $_->{has_cookie} } @outcomes;
+        my @losers  = grep { $_->{code} == 200 && !$_->{has_cookie} } @outcomes;
+        is scalar(@winners), 1, 'strictly one concurrent reset request succeeds';
+        is scalar(@losers), 3, 'all other concurrent reset requests are rejected';
+        ok $target->get_from_storage->is_password_valid($winners[0]{password}), 'stored password matches the single winner';
+
+        # Claim failure fails closed without changing the password or creating a session.
+        my $fail_code = $target->generate_password_reset_code;
+        my $before_pass = $winners[0]{password};
+        {
+            no warnings 'redefine';
+            local *Wing::Cache::take_authentication_slot = sub { die "memcached down\n" };
+            my $failed = $request->(POST 'http://localhost/account/reset-password-code',
+                Content => [code => $fail_code, password1 => 'should-not-save', password2 => 'should-not-save']);
+            is $failed->code, 503, 'cache failure during reset claim fails closed with 503';
+            ok !$failed->header('Set-Cookie'), 'failed claim issues no session';
+            ok $target->get_from_storage->is_password_valid($before_pass), 'failed claim leaves password unchanged';
+        }
     };
 });
 $queue->disconnect;

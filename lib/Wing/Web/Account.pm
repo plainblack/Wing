@@ -66,10 +66,10 @@ post '/account/deactivate' => sub {
 
 post '/login' => sub {
     refuse_foreign_sso();
-    return display_login({ error_message => 'You must specify a username or email address.'}) unless params->{login};
-    return display_login({ error_message => 'You must specify a password.'}) unless params->{password};
     my $username = string_param('login');
     my $password = string_param('password');
+    return display_login({ error_message => 'You must specify a username or email address.'}) unless defined $username && length $username;
+    return display_login({ error_message => 'You must specify a password.'}) unless defined $password && length $password;
     my $user = site_db()->resultset('User')->search({email => $username },{rows=>1})->single;
     my @syncable_fields = qw/username email real_name use_as_display_name/;
     unless (defined $user) {
@@ -241,9 +241,11 @@ post '/account' => sub {
     my %params = params;
     eval {
         $user->verify_posted_params(\%params, $user);
-        if (params->{password1}) {
-            if (params->{password1} eq params->{password2}) {
-                $user->encrypt_and_set_password(params->{password1});
+        my $password1 = string_param('password1');
+        my $password2 = string_param('password2');
+        if (defined $password1 && length $password1) {
+            if (defined $password2 && $password1 eq $password2) {
+                $user->encrypt_and_set_password($password1);
             }
             else {
                 ouch 442, 'The passwords you typed do not match.', 'password';
@@ -342,7 +344,7 @@ post '/account/reset-password-code' => sub {
     }
 
     my $cache = Wing->cache;
-    my $cache_key = 'password_reset'.$code;
+    my $cache_key = Wing::Password::reset_code_cache_key($code);
     my $user_id = $cache->get($cache_key);
     unless ($user_id) {
         return template 'account/reset-password-code', {error_message => 'That is an invalid code.'};
@@ -355,6 +357,16 @@ post '/account/reset-password-code' => sub {
     if ($user->permanently_deactivated) {
         $cache->remove($cache_key);
         return template 'account/reset-password', {error_message => 'Account permanently deactivated.'};
+    }
+    my $claimed = eval {
+        $cache->take_authentication_slot('password-reset-claim:'.$code, 1, 60 * 60 * 24);
+    };
+    if ($@) {
+        Wing->log->error('Could not claim password reset code. Verify the Memcached::Fast configuration and connection.');
+        return reset_request_error(503, 'Password reset is temporarily unavailable. Please try again.');
+    }
+    unless ($claimed) {
+        return template 'account/reset-password-code', {error_message => 'That is an invalid code.'};
     }
     $cache->remove($cache_key);
     $cache->remove('2factor-verified-'.$user->id);

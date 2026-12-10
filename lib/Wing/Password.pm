@@ -4,6 +4,11 @@ use Wing::Perl;
 use Crypt::Eksblowfish::Bcrypt;
 use Encode ();
 
+sub reset_code_cache_key {
+    my ($code) = @_;
+    return 'password_reset_v2:'.$code;
+}
+
 sub bcrypt {
     my ($password, $salt) = @_;
     return Crypt::Eksblowfish::Bcrypt::en_base64(

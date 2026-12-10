@@ -2,6 +2,7 @@ package Wingman::Plugin::SendPasswordReset;
 
 use Wing::Perl;
 use Wing;
+use Wing::Password;
 use Email::Address::XS;
 use Moose;
 with 'Wingman::Role::Plugin';
@@ -36,7 +37,7 @@ sub run {
         my $current = $job->stats or die;
         if ($current->age < RESET_COOLDOWN) {
             my $code = $user->generate_password_reset_code;
-            my $stored_user = $cache->get('password_reset'.$code);
+            my $stored_user = $cache->get(Wing::Password::reset_code_cache_key($code));
             die unless defined $stored_user && $stored_user eq $user->id;
             $user->send_templated_email('reset_password', {code => $code});
         }

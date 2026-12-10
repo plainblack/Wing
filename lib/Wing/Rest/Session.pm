@@ -37,12 +37,12 @@ get '/api/session/:id' => sub {
 };
 
 post '/api/session' => sub {
-    ouch(441, 'You need an API key.', 'api_key_id') unless params->{api_key_id};
-    ouch(441, 'You must specify a username.', 'username') unless params->{username};
-    ouch(441, 'You must specify a password.', 'password') unless params->{password};
-    my $username = string_param('username');
     my $api_key_id = string_param('api_key_id');
+    my $username = string_param('username');
     my $password = string_param('password');
+    ouch(441, 'You need an API key.', 'api_key_id') unless defined $api_key_id && length $api_key_id;
+    ouch(441, 'You must specify a username.', 'username') unless defined $username && length $username;
+    ouch(441, 'You must specify a password.', 'password') unless defined $password && length $password;
     my $ip = client_ip();
     my $source = $ip // 'unknown';
     my $max = Wing->config->get('rpc_limit') || 30;
@@ -88,7 +88,8 @@ post '/api/session/tenantsso' => sub {
     ouch(501, 'Tenant SSO not configured.', 'api_key') unless $sso_key;
     ouch(441, 'You need a tenant sso key.', 'api_key')   unless params->{api_key};
     ouch(441, 'Wrong tenant sso key', 'api_key') unless params->{api_key} eq $sso_key;
-    ouch(441, 'You must specify a password.', 'password') unless params->{password};
+    my $password = string_param('password');
+    ouch(441, 'You must specify a password.', 'password') unless defined $password && length $password;
     ouch(441, 'You must specify a username or user_id.', )
         unless params->{username} || params->{user_id};
     my $identifiers = [];
