@@ -18,11 +18,31 @@ sub get {
 
 sub verify {
 	my ($key, $user_answer) = @_;
-	my $correct_answer = Wing->cache->get('captcha_'.$key);
-	if ($correct_answer eq '') {
+	if (!defined $key || ref $key || $key eq '') {
 		ouch 412, 'Captcha expired';
 	}
-	unless ($user_answer eq $correct_answer) {
+	my $cache = Wing->cache;
+	my $cache_key = 'captcha_'.$key;
+	my $correct_answer = $cache->get($cache_key);
+	if (!defined $correct_answer || $correct_answer eq '') {
+		ouch 412, 'Captcha expired';
+	}
+	# Consume the challenge before checking the answer so neither valid nor wrong answers can be replayed.
+	if ($cache->{chi} && $cache->{chi}->isa('CHI::Driver::Memcached::Fast')) {
+		my $claimed = eval {
+			$cache->take_authentication_slot('captcha-claim:'.$key, 1, 60 * 15);
+		};
+		if ($@) {
+			Wing->log->error('Could not claim captcha challenge. Verify the Memcached::Fast configuration and connection.');
+			ouch 503, 'The signup challenge is temporarily unavailable. Please try again.';
+		}
+		$cache->remove($cache_key);
+		ouch 412, 'Captcha expired' unless $claimed;
+	}
+	else {
+		$cache->remove($cache_key);
+	}
+	if (!defined $user_answer || ref $user_answer || $user_answer ne $correct_answer) {
 		ouch 412, 'Captcha failed';
 	}
 	return 1;

@@ -47,6 +47,19 @@ my $cache = AccountAuthCache->new;
     $user->verify_posted_params({ real_name => 'Verified name' }, $user);
     is($user->real_name, 'Verified name', 'verified browser session can update its account');
 
+    my $other_session = Wing::Session->new(id => 'other-browser-session', db => bless({}, 'AccountAuthDatabase'));
+    $other_session->api_key_id(Wing->config->get('default_api_key'));
+    $user->current_session($other_session);
+    ok(!$user->has_secondary_auth_token, 'second session for same user is not verified by first session');
+    my $other_accepted = eval { $user->verify_posted_params({ real_name => 'Cross-session edit' }, $user); 1 };
+    ok(!$other_accepted, 'unverified second session cannot update account');
+    is($user->real_name, 'Verified name', 'rejected cross-session update leaves account unchanged');
+
+    my $sessionless_user = TestWing::DB::Result::User->new({ id => 'sessionless-user', real_name => 'Original name', admin => 0 });
+    ok(!$sessionless_user->mark_secondary_auth_verified, 'mark_secondary_auth_verified returns 0 without a session');
+    ok(!$sessionless_user->has_secondary_auth_token, 'has_secondary_auth_token returns 0 without a session');
+    $user->current_session($session);
+
     {
         local $AccountAuthConfig::browser_key = undef;
         my $browser_user = TestWing::DB::Result::User->new({ id => 'browser-without-key', real_name => 'Original name', admin => 0 });

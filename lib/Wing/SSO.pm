@@ -2,6 +2,7 @@ package Wing::SSO;
 
 use Moose;
 use Wing::Perl;
+use Ouch;
 use Crypt::PRNG ();
 use URI;
 use Wing::Util qw/is_in/;
@@ -164,6 +165,24 @@ sub consent {
     my $self = shift;
     $self->consented(1);
     return $self->store;
+}
+
+sub verify_api_key_owner {
+    my ($api_key) = @_;
+    unless (defined $api_key) {
+        ouch 440, 'API Key not found.', 'api_key_id';
+    }
+    my $owner = eval { $api_key->user };
+    unless (defined $owner) {
+        ouch 440, 'API Key owner not found.', 'api_key_id';
+    }
+    if ($owner->permanently_deactivated) {
+        ouch 442, 'API Key owner account is permanently deactivated.', 'api_key_id';
+    }
+    if ($owner->can('fraudster') && $owner->fraudster) {
+        ouch 442, 'API Key owner account is disabled.', 'api_key_id';
+    }
+    return $owner;
 }
 
 sub postback_allowed {

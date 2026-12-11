@@ -19,9 +19,9 @@ set views => $ENV{WING_HOME}.'/var/init/views';
 set engines => {template_toolkit => {start_tag => '[%', end_tag => '%]'}};
 set template => 'template_toolkit';
 my $user = Wing->db->resultset('User')->create({username => 'account-render', email => 'account-render@example.invalid', real_name => 'Account Owner'});
-$user->mark_secondary_auth_verified;
 my $key = $user->apikeys->create({name => 'rendered-key'});
 my $session = $user->start_session({sso => 0});
+$user->mark_secondary_auth_verified($session);
 test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     my $request = shift;
     my $response = $request->(GET 'http://localhost/account', Cookie => 'session_id='.$session->id);

@@ -23,7 +23,6 @@ for my $name (qw(denied viewer editor admin)) {
     my $owner = $name eq 'admin'
         ? Wing->db->resultset('User')->create({username => 'account-admin', email => 'account-admin@example.invalid', admin => 1})
         : $user;
-    $owner->mark_secondary_auth_verified;
     my $client = $owner->apikeys->create({name => 'client-'.$name});
     my $permissions = $name eq 'viewer' ? ['view_my_account']
         : $name eq 'editor' ? ['view_my_account', 'edit_my_account'] : [];
@@ -31,6 +30,7 @@ for my $name (qw(denied viewer editor admin)) {
         Wing->db->resultset('APIKeyPermission')->create({user_id => $owner->id, api_key_id => $client->id, permission => $permission});
     }
     $session{$name} = $owner->start_session({sso => 1, api_key_id => $client->id});
+    $owner->mark_secondary_auth_verified($session{$name});
 }
 my $sso_session = $session{editor};
 
@@ -129,6 +129,7 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
             Cookie => 'session_id='.$invalid->id)->code, 200, "$reason SSO session can reauthenticate";
     }
     my $site = $user->start_session({sso => 0});
+    $user->mark_secondary_auth_verified($site);
     my $cookie = 'session_id='.$site->id;
     is $request->(POST 'http://localhost/account/apikey', Cookie => $cookie, Content => [name => 'site-created-key'])->code,
         302, 'site session can create an API key';
@@ -144,6 +145,10 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     my $update = $request->(POST 'http://localhost/account', Cookie => $cookie, Content => [real_name => 'Site Owner']);
     is $update->code, 302, 'site session can save account settings';
     like $update->header('Set-Cookie') || '', qr/session_id=/, 'site settings retain login refresh';
+    my ($refreshed_sid) = ($update->header('Set-Cookie') || '') =~ /session_id=([^;]+)/;
+    ok $refreshed_sid, 'POST /account returns refreshed session_id';
+    is $request->(GET 'http://localhost/account', Cookie => 'session_id='.$refreshed_sid)->code,
+        200, 'refreshed session after POST /account retains secondary auth verification';
     my $begin = $request->(GET 'http://localhost/sso?api_key_id='.$key->id.'&postback_uri=native&permission=edit_my_account', Cookie => $cookie);
     is $begin->code, 302, 'site session can begin authorizing an application';
     my ($sso_id) = $begin->header('Location') =~ /sso_id=([^&]+)/;

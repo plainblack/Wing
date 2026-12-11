@@ -57,8 +57,21 @@ test_psgi $app, sub {
         is $res->code, 302, 'headerless and same-origin HTTP login survive';
         like $res->header('Set-Cookie'), qr/SameSite=Lax/, 'HTTP cookie has SameSite';
         unlike $res->header('Set-Cookie'), qr/; Secure/i, 'HTTP cookie is usable on HTTP';
-        unlike $res->header('Set-Cookie'), qr/HttpOnly/i, 'JavaScript compatibility retained';
+        like $res->header('Set-Cookie'), qr/HttpOnly/i, 'session cookie is HttpOnly by default';
         like $res->header('Set-Cookie'), qr/path=\/; expires=/, 'root path and expiry retained';
+    }
+    {
+        my $orig_get = \&Config::JSON::get;
+        no warnings 'redefine';
+        local *Config::JSON::get = sub {
+            my ($self, $path) = @_;
+            return 0 if defined $path && $path eq 'session_cookie/http_only';
+            return $orig_get->(@_);
+        };
+        my $res = $request->(POST 'http://localhost/login',
+            Content => [login => $user->username, password => 'origin-password']);
+        is $res->code, 302, 'login succeeds with session_cookie/http_only=0';
+        unlike $res->header('Set-Cookie'), qr/HttpOnly/i, 'login cookie omits HttpOnly when session_cookie/http_only is 0';
     }
     for my $proxy (0, 1) {
         set behind_proxy => $proxy;
@@ -102,6 +115,10 @@ test_psgi $app, sub {
     is $zero_login->code, 302, 'web login accepts password "0" saved by reset';
     like $zero_login->header('Set-Cookie'), qr/session_id=/, 'web login with password "0" issues a session';
 
+    my $session1 = $user->start_session({ip_address => '127.0.0.1'});
+    my $session2 = $user->start_session({ip_address => '127.0.0.1'});
+    $user->current_session($session1);
+
     Wing->cache->set('2factor-verify-'.$user->id, 'once-token', 60 * 30);
     {
         no warnings 'redefine';
@@ -109,6 +126,10 @@ test_psgi $app, sub {
         ok $user->verify_secondary_auth('once-token'), 'valid secondary auth token verifies once';
         ok !$user->verify_secondary_auth('once-token'), 'secondary auth token claim blocks concurrent replay even before removal';
     }
+    ok $user->has_secondary_auth_token($session1), 'session 1 is marked secondary-auth verified';
+    ok !$user->has_secondary_auth_token($session2), 'session 2 remains unverified after verifying session 1';
+    ok !$user->verify_secondary_auth(['ref-token']), 'non-scalar secondary auth token is rejected';
+
     Wing->cache->set('2factor-verify-'.$user->id, 'fail-token', 60 * 30);
     {
         no warnings 'redefine';
@@ -129,8 +150,8 @@ test_psgi $app, sub {
                 open STDIN, '<&', $in_r or die $!;
                 open STDOUT, '>&', $out_w or die $!;
                 exec $^X, "-I$ENV{WING_HOME}/lib", "-I$ENV{WING_APP}/lib", '-e',
-                    'use Wing; my ($uid, $tok) = @ARGV; do { local $/; my $go = <STDIN> }; my $u = Wing->db->resultset("User")->find($uid); print($u->verify_secondary_auth($tok) ? "1\n" : "0\n");',
-                    $user->id, 'race-2fa';
+                    'use Wing; my ($uid, $tok, $sid) = @ARGV; do { local $/; my $go = <STDIN> }; my $u = Wing->db->resultset("User")->find($uid); print($u->verify_secondary_auth($tok, $sid) ? "1\n" : "0\n");',
+                    $user->id, 'race-2fa', $session2->id;
                 die "exec failed: $!";
             }
             close $in_r;
@@ -149,6 +170,7 @@ test_psgi $app, sub {
             $verified_count += ($out eq '1' ? 1 : 0);
         }
         is $verified_count, 1, 'strictly one concurrent secondary auth verification succeeds';
+        ok $user->has_secondary_auth_token($session2), 'winning racer marked session 2 verified';
     }
     my $allowed = $request->(POST 'https://localhost/login',
         Content => [login => $user->username, password => 'reset-password']);
@@ -165,7 +187,9 @@ test_psgi $app, sub {
         my $cookie = $res->header('Set-Cookie') || '';
         like $cookie, qr/SameSite=Lax/, 'admin session cookie is Lax';
         is !!($cookie =~ /; Secure/i), !!($scheme eq 'https'), 'admin cookie follows HTTPS';
-        unlike $cookie, qr/HttpOnly/i, 'admin cookie JavaScript compatibility retained';
+        like $cookie, qr/HttpOnly/i, 'admin become cookie is HttpOnly by default';
+        my ($new_sid) = $cookie =~ /session_id=([^;]+)/;
+        ok $user->has_secondary_auth_token($new_sid), 'admin become marks the new session secondary-auth verified';
     }
 };
 done_testing;

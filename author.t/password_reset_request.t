@@ -252,16 +252,19 @@ PERL
         is(Wing->cache->get(Wing::Password::reset_code_cache_key($code_a)), $user_a->id, 'first code maps to first user');
         is(Wing->cache->get(Wing::Password::reset_code_cache_key($code_b)), $user_b->id, 'second code maps to second user');
 
-        $user_a->mark_secondary_auth_verified;
-        ok $user_a->has_secondary_auth_token, 'first user has secondary auth before reset';
+        my $prior_session_a = $user_a->start_session({ ip_address => '127.0.0.1' });
+        $user_a->mark_secondary_auth_verified($prior_session_a);
+        ok $user_a->has_secondary_auth_token($prior_session_a), 'first user has secondary auth before reset';
         my $reset_a = $request->(POST 'http://localhost/account/reset-password-code',
+            Cookie  => 'session_id='.$prior_session_a->id,
             Content => [code => $code_a, password1 => 'fork-pass-a', password2 => 'fork-pass-a']);
         is $reset_a->code, 302, 'first user reset succeeds';
         my ($sid_a) = ($reset_a->header('Set-Cookie') // '') =~ /session_id=([^;]+)/;
         ok $sid_a, 'first user reset issues a session cookie';
         is(Wing::Session->new(id => $sid_a, db => Wing->db)->user_id, $user_a->id,
             'first user reset logs into first user, not second user');
-        ok !$user_a->has_secondary_auth_token, 'password reset clears prior secondary auth verification';
+        ok !$user_a->has_secondary_auth_token($prior_session_a), 'password reset clears prior session secondary auth verification';
+        ok !$user_a->has_secondary_auth_token($sid_a), 'password reset new session is not secondary-auth verified';
 
         my $reset_b = $request->(POST 'http://localhost/account/reset-password-code',
             Content => [code => $code_b, password1 => 'fork-pass-b', password2 => 'fork-pass-b']);

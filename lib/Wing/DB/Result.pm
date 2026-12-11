@@ -488,6 +488,26 @@ sub can_delete {
     return $self->can_edit(@_);
 }
 
+=head2 can_create(user)
+
+Can this user create this object? Defaults to C<1> for backward compatibility.
+Override in subclasses to enforce creation authorization after parent
+relationships are resolved. L<Ouch> C<450> or return false to deny creation.
+
+=over
+
+=item user
+
+A reference to a user object (or C<undef> for anonymous callers).
+
+=back
+
+=cut
+
+sub can_create {
+    return 1;
+}
+
 =head2 verify_creation_params(params, current_user)
 
 Used by web/rest interfaces to validate posted parameters for creation. Throws a 441 ouch if a required parameter is not present.

@@ -26,7 +26,20 @@ test_psgi $app, sub {
         like $cookie, qr/session_id=.*path=\/api; expires=/, 'REST cookie preserves path and expiry';
         like $cookie, qr/SameSite=Lax/, 'REST cookie is Lax';
         is !!($cookie =~ /; Secure/i), !!$secure, 'REST cookie respects HTTPS trust';
-        unlike $cookie, qr/HttpOnly/i, 'REST cookie remains available to JavaScript';
+        like $cookie, qr/HttpOnly/i, 'REST cookie is HttpOnly by default';
+    }
+    {
+        my $orig_get = \&Config::JSON::get;
+        no warnings 'redefine';
+        local *Config::JSON::get = sub {
+            my ($self, $path) = @_;
+            return 0 if defined $path && $path eq 'session_cookie/http_only';
+            return $orig_get->(@_);
+        };
+        my $res = $request->(POST 'http://localhost/api/session',
+            Content => [username => $user->username, password => 'cookie-password', api_key_id => $key->id]);
+        is $res->code, 200, 'REST login succeeds when session_cookie/http_only is 0';
+        unlike $res->header('Set-Cookie') || '', qr/HttpOnly/i, 'REST cookie omits HttpOnly when session_cookie/http_only is 0';
     }
 };
 done_testing;
