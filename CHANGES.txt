@@ -5,6 +5,8 @@ with respect to new features and compatibility changes.
 ==========================================================
 
 2026-12-10
+ * Add Wing::Role::Result::S3Image::read_image with png_ignore_benign_errors => 1 (returning 442 instead of 500 on unreadable images), create thumbnail temp files only after reading and scaling, unlink on write errors, and always unlink generated thumbnails after upload_file_to_s3 in handle_upload.
+ * Require a deliverable email address (no_email = 0) and secondary email verification on APIKey creation (and on browser-session WebHook creation, while allowing existing API/SSO sessions with deliverable email), clear current-session secondary auth verification when a user changes their email or sets no_email, and enforce configurable non-admin per-user caps (api_keys/max_per_user default 10, webhooks/max_per_user default 25).
  * Default session_id cookies to HttpOnly in Wing::RequestSecurity::session_cookie_options with optional session_cookie/http_only and session_cookie/expires config overrides.
  * Add Wing::Role::Result::S3Image::create_from_upload and delete_uploaded_files so upload routes validate parameters and edit/create permissions before uploading to S3 and clean up uploaded keys on DB insert failure.
  * Make Wing::Captcha::verify single-use (consuming challenges atomically via Memcached::Fast when Memcached::Fast is configured, removing the key before answer comparison so both valid and wrong answers burn the challenge, rejecting missing/ref keys and answers, and failing closed with 503 on Memcached claim errors).

@@ -105,6 +105,32 @@ around describe => sub {
     return $out;
 };
 
+after verify_creation_params => sub {
+    my ($self, $params, $current_user) = @_;
+    ouch 401, 'You must log in to do that.' unless defined $current_user;
+    my $is_site_admin = $current_user->is_admin
+        && !($current_user->has_current_session && $current_user->current_session->sso);
+
+    if (!$is_site_admin && ($current_user->no_email || !defined $current_user->email || !length $current_user->email || $current_user->email !~ /\@/)) {
+        ouch 442, 'You must have a valid, deliverable email address on your account before creating an API key. Please update and verify your email address in your account settings.', 'email';
+    }
+
+    unless ($current_user->has_secondary_auth_token) {
+        ouch 450, 'Secondary authentication required. Open your account settings and follow the verification email before creating an API key.', 'secondary_authentication';
+    }
+
+    unless ($is_site_admin) {
+        my $max = Wing->config->get('api_keys/max_per_user');
+        $max = 10 unless defined $max && $max =~ /\A\d+\z/;
+        if ($max > 0) {
+            my $count = $self->result_source->resultset->search({ user_id => $current_user->id })->count;
+            if ($count >= $max) {
+                ouch 442, "You have reached the maximum number of API keys allowed ($max).", 'api_key';
+            }
+        }
+    }
+};
+
 before insert => sub {
     my $self = shift;
     $self->private_key(Crypt::PRNG::random_string(36));

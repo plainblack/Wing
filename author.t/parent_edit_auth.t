@@ -107,7 +107,8 @@ test_psgi $app, sub {
     $victim_key->discard_changes;
     is $victim_key->user_id, $attacker->id, 'admin reassignment persisted';
 
-    # New record creation via POST remains unaffected
+    # New record creation via POST remains unaffected (with verified session per APIKey policy)
+    $victim->mark_secondary_auth_verified($victim_session);
     my $created = $request->(HTTP::Request->new(
         'POST',
         'http://localhost/api/apikey',

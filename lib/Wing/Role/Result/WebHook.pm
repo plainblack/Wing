@@ -296,6 +296,37 @@ around describe => sub {
     return $out;
 };
 
+after verify_creation_params => sub {
+    my ($self, $params, $current_user) = @_;
+    ouch 401, 'You must log in to do that.' unless defined $current_user;
+    my $is_site_admin = $current_user->is_admin
+        && !($current_user->has_current_session && $current_user->current_session->sso);
+
+    if (!$is_site_admin && ($current_user->no_email || !defined $current_user->email || !length $current_user->email || $current_user->email !~ /\@/)) {
+        ouch 442, 'You must have a valid, deliverable email address on your account before creating a webhook. Please update and verify your email address in your account settings.', 'email';
+    }
+
+    my $session = $current_user->has_current_session ? $current_user->current_session : undef;
+    my $browser_key = Wing->config->get('default_api_key');
+    my $session_key = defined $session ? $session->api_key_id : undef;
+    my $is_api_or_sso_session = defined $session
+        && ($session->sso || (defined $session_key && length $session_key && (!defined $browser_key || $session_key ne $browser_key)));
+    if (!$is_api_or_sso_session && !$current_user->has_secondary_auth_token) {
+        ouch 450, 'Secondary authentication required. Open your account settings and follow the verification email before creating a webhook.', 'secondary_authentication';
+    }
+
+    unless ($is_site_admin) {
+        my $max = Wing->config->get('webhooks/max_per_user');
+        $max = 25 unless defined $max && $max =~ /\A\d+\z/;
+        if ($max > 0) {
+            my $count = $self->result_source->resultset->search({ user_id => $current_user->id })->count;
+            if ($count >= $max) {
+                ouch 442, "You have reached the maximum number of webhooks allowed ($max).", 'webhook';
+            }
+        }
+    }
+};
+
 before insert => sub {
     my $self = shift;
     validate_callback_uri($self->callback_uri);

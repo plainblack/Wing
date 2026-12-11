@@ -73,6 +73,7 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
                     is $response->code, 450, "$name via $transport: $method $path is refused";
                 }
             }
+            $doomed->delete if $user->apikeys->find($doomed->id);
         }
     }
     is_deeply [sort @{$session{$_}->get_permissions}], [sort keys %{$needs{$_}}],
@@ -149,6 +150,28 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     ok $refreshed_sid, 'POST /account returns refreshed session_id';
     is $request->(GET 'http://localhost/account', Cookie => 'session_id='.$refreshed_sid)->code,
         200, 'refreshed session after POST /account retains secondary auth verification';
+    # Changing email via POST /account must NOT carry secondary auth to the refreshed session
+    my $email_update = $request->(POST 'http://localhost/account',
+        Cookie  => 'session_id='.$refreshed_sid,
+        Content => [email => 'account-owner-changed@example.invalid'],
+    );
+    is $email_update->code, 302, 'POST /account email change redirects';
+    my ($email_changed_sid) = ($email_update->header('Set-Cookie') || '') =~ /session_id=([^;]+)/;
+    ok $email_changed_sid, 'POST /account email change issues refreshed session';
+    ok !$user->has_secondary_auth_token($email_changed_sid),
+        'refreshed session after POST /account email change requires re-verification';
+    # Legacy POST /account/apikey enforces api_keys/max_per_user cap
+    {
+        local Wing->config->config->{api_keys} = { max_per_user => 1 };
+        my $capped = $request->(POST 'http://localhost/account/apikey',
+            Cookie  => $cookie,
+            Content => [name => 'legacy-capped-key'],
+        );
+        is $capped->code, 302, 'legacy POST /account/apikey redirects when over cap';
+        like $capped->header('Location') || '', qr/error_message=.*maximum/i,
+            'legacy POST /account/apikey reports cap error';
+        ok !$user->apikeys->find({name => 'legacy-capped-key'}), 'legacy capped key was not created';
+    }
     my $begin = $request->(GET 'http://localhost/sso?api_key_id='.$key->id.'&postback_uri=native&permission=edit_my_account', Cookie => $cookie);
     is $begin->code, 302, 'site session can begin authorizing an application';
     my ($sso_id) = $begin->header('Location') =~ /sso_id=([^&]+)/;

@@ -516,6 +516,13 @@ sub mark_secondary_auth_verified {
     return Wing->cache->set('2factor-verified-'.$self->id.'-'.$session_id, 1, 60 * 60 * 24);
 }
 
+sub clear_secondary_auth_verified {
+    my ($self, $session) = @_;
+    my $session_id = $self->secondary_auth_session_id($session);
+    return 0 unless defined $session_id && length $session_id;
+    return Wing->cache->remove('2factor-verified-'.$self->id.'-'.$session_id);
+}
+
 sub start_session {
     my ($self, $options) = @_;
     ouch 442, 'User is permanently deactivated' if $self->permanently_deactivated;
@@ -664,6 +671,30 @@ sub generate_password_reset_code {
     Wing->cache->set(Wing::Password::reset_code_cache_key($code), $self->id, 60 * 60 * 24);
     return $code;
 }
+
+# Changing a user's email or marking them no_email invalidates current-session secondary auth
+# and any pending email-verification token so the new address must be re-verified.
+around update => sub {
+    my ($orig, $self, @args) = @_;
+    my %dirty = $self->get_dirty_columns;
+    my $old_email = $self->get_column('email');
+    my $email_changed = exists $dirty{email};
+    my $disabled_email = exists $dirty{no_email} && $dirty{no_email};
+    if (@args && ref $args[0] eq 'HASH') {
+        if (exists $args[0]{email} && (($args[0]{email} // '') ne ($old_email // ''))) {
+            $email_changed = 1;
+        }
+        if (exists $args[0]{no_email} && $args[0]{no_email}) {
+            $disabled_email = 1;
+        }
+    }
+    my $result = $orig->($self, @args);
+    if ($email_changed || $disabled_email) {
+        Wing->cache->remove('2factor-verify-'.$self->id);
+        $self->clear_secondary_auth_verified;
+    }
+    return $result;
+};
 
 # While the marker is set, sessions read the user without caching it or waiting on an open transaction's row lock.
 after qw(update delete) => sub {
