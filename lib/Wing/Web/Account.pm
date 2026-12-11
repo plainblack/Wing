@@ -262,7 +262,7 @@ post '/account' => sub {
         $user->update;
         unless ($user->current_session->sso) {
             login($user); # in case they changed their password; an app must not get a site session
-            if ($was_verified && !$email_changed && !$user->no_email
+            if ($was_verified && !$email_changed
                 && defined cookies->{session_id} && length cookies->{session_id}->value) {
                 $user->mark_secondary_auth_verified(cookies->{session_id}->value);
             }

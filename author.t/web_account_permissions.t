@@ -150,9 +150,25 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     ok $refreshed_sid, 'POST /account returns refreshed session_id';
     is $request->(GET 'http://localhost/account', Cookie => 'session_id='.$refreshed_sid)->code,
         200, 'refreshed session after POST /account retains secondary auth verification';
+    # Setting no_email=1 via POST /account must NOT lock the verified user out of /account (F3)
+    my $no_email_update = $request->(POST 'http://localhost/account',
+        Cookie  => 'session_id='.$refreshed_sid,
+        Content => [no_email => 1],
+    );
+    is $no_email_update->code, 302, 'POST /account no_email=1 redirects';
+    my ($no_email_sid) = ($no_email_update->header('Set-Cookie') || '') =~ /session_id=([^;]+)/;
+    ok $no_email_sid, 'POST /account no_email=1 returns refreshed session';
+    is $request->(GET 'http://localhost/account', Cookie => 'session_id='.$no_email_sid)->code,
+        200, 'verified user setting no_email=1 can still load /account to revert it';
+    # Restore no_email=0 before testing email change
+    my $restore_email = $request->(POST 'http://localhost/account',
+        Cookie  => 'session_id='.$no_email_sid,
+        Content => [no_email => 0],
+    );
+    my ($restored_sid) = ($restore_email->header('Set-Cookie') || '') =~ /session_id=([^;]+)/;
     # Changing email via POST /account must NOT carry secondary auth to the refreshed session
     my $email_update = $request->(POST 'http://localhost/account',
-        Cookie  => 'session_id='.$refreshed_sid,
+        Cookie  => 'session_id='.$restored_sid,
         Content => [email => 'account-owner-changed@example.invalid'],
     );
     is $email_update->code, 302, 'POST /account email change redirects';
@@ -160,6 +176,8 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     ok $email_changed_sid, 'POST /account email change issues refreshed session';
     ok !$user->has_secondary_auth_token($email_changed_sid),
         'refreshed session after POST /account email change requires re-verification';
+    # Re-verify $site cookie before testing legacy POST /account/apikey cap (since email change bumped generation)
+    $user->mark_secondary_auth_verified($site);
     # Legacy POST /account/apikey enforces api_keys/max_per_user cap
     {
         local Wing->config->config->{api_keys} = { max_per_user => 1 };

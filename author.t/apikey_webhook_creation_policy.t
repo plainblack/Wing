@@ -5,6 +5,7 @@ use Dancer ':syntax';
 use Wing;
 use Wing::Rest;
 use Wing::Rest::APIKey;
+use Wing::Rest::User;
 use Plack::Test;
 use Dancer::Handler;
 use HTTP::Request;
@@ -128,28 +129,64 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         my $created = $post_json->($request, '/api/apikey', $browser_session->id, { name => 'verified-key-1' });
         is $created->code, 200, 'verified browser session can create API key' or diag $created->content;
 
-        # 5. Changing user email clears secondary auth verification (both accessor + update({}))
-        $user->current_session($browser_session);
+        # 5. Changing user email via PUT /api/user/:id (row loaded with no current_session)
+        #    invalidates BOTH the acting session and any other verified session for that user (F1 + F2).
+        my $second_browser = $user->start_session({ sso => 0 });
+        $user->mark_secondary_auth_verified($second_browser);
+        ok $user->has_secondary_auth_token($browser_session), 'browser A is verified before email change';
+        ok $user->has_secondary_auth_token($second_browser), 'browser B is verified before email change';
         Wing->cache->set('2factor-verify-'.$user->id, 'stale-token', 600);
-        $user->email('changed-cap-user@example.invalid');
-        $user->update;
-        ok !$user->has_secondary_auth_token($browser_session), 'changing email clears current-session secondary auth';
+
+        my $put_email = $request->(HTTP::Request->new(
+            'PUT',
+            'http://localhost/api/user/'.$user->id,
+            ['Content-Type' => 'application/json', Cookie => 'session_id='.$browser_session->id],
+            encode_json({ email => 'changed-via-rest@example.invalid' }),
+        ));
+        is $put_email->code, 200, 'PUT /api/user/:id updates email' or diag $put_email->content;
+        ok !$user->has_secondary_auth_token($browser_session), 'PUT /api/user/:id email change invalidates acting session';
+        ok !$user->has_secondary_auth_token($second_browser), 'PUT /api/user/:id email change invalidates other verified sessions too';
         ok !Wing->cache->get('2factor-verify-'.$user->id), 'changing email clears pending verification token';
         my $after_email_change = $post_json->($request, '/api/apikey', $browser_session->id, { name => 'after-email-change' });
-        is $after_email_change->code, 450, 'POST /api/apikey requires re-verification after email change';
+        is $after_email_change->code, 450, 'POST /api/apikey requires re-verification after PUT /api/user email change';
+        my $after_email_other = $post_json->($request, '/api/apikey', $second_browser->id, { name => 'after-email-change-b' });
+        is $after_email_other->code, 450, 'other session also blocked on POST /api/apikey after email change';
 
-        # Also verify update({ email => ... }) form
+        # Re-verifying browser A restores browser A only; browser B remains unverified
         $user->mark_secondary_auth_verified($browser_session);
-        $user->update({ email => 'changed-hash-user@example.invalid' });
-        ok !$user->has_secondary_auth_token($browser_session), 'update({ email => ... }) clears current-session secondary auth';
+        ok $user->has_secondary_auth_token($browser_session), 're-verified browser A is valid';
+        ok !$user->has_secondary_auth_token($second_browser), 'browser B remains invalid until separately re-verified';
 
-        # 6. Per-user cap enforced for non-admin, exempt for site admin, enforced for admin SSO session
+        # Admin updating user email via update({ email => ... }) without current_session also invalidates all sessions
+        my $fresh_user_row = Wing->db->resultset('User')->find($user->id);
+        $fresh_user_row->update({ email => 'changed-hash-user@example.invalid' });
+        ok !$user->has_secondary_auth_token($browser_session), 'update({ email => ... }) without session invalidates verified sessions';
+
+        # 6. Per-user cap enforced for non-admin (including concurrent insert race guard F5),
+        #    exempt for site admin, enforced for admin SSO session.
         $user->mark_secondary_auth_verified($browser_session);
         local Wing->config->config->{api_keys} = { max_per_user => 3 };
         # $user currently has 3 keys: dev_key, sso_key, verified-key-1
         my $over_cap = $post_json->($request, '/api/apikey', $browser_session->id, { name => 'over-cap-key' });
         is $over_cap->code, 442, 'non-admin blocked when at api_keys/max_per_user cap';
         like decode_json($over_cap->content)->{error}{message}, qr/maximum number of API keys.*3/i, 'cap error mentions limit';
+
+        # Simulate concurrent race: two objects pass verify_creation_params when count=3 and cap=4;
+        # first insert succeeds (count becomes 4), second insert must fail with 442 inside locked txn.
+        {
+            local Wing->config->config->{api_keys} = { max_per_user => 4 };
+            my $actor = Wing->db->resultset('User')->find($user->id);
+            $actor->current_session($browser_session);
+            my $k1 = Wing->db->resultset('APIKey')->new({ name => 'race-key-1' });
+            my $k2 = Wing->db->resultset('APIKey')->new({ name => 'race-key-2' });
+            $k1->verify_creation_params({ name => 'race-key-1' }, $actor);
+            $k2->verify_creation_params({ name => 'race-key-2' }, $actor);
+            $k1->insert;
+            my $race_ok = eval { $k2->insert; 1 };
+            my $race_err = $@;
+            ok !$race_ok && kiss(442, $race_err), 'concurrent second APIKey insert is blocked by transactional cap re-check';
+            $k1->delete;
+        }
 
         # Site admin can create above the cap
         for my $i (1 .. 4) {

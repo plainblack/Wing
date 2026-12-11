@@ -323,8 +323,28 @@ after verify_creation_params => sub {
             if ($count >= $max) {
                 ouch 442, "You have reached the maximum number of webhooks allowed ($max).", 'webhook';
             }
+            $self->{_enforce_creation_cap} = $max;
         }
     }
+};
+
+around insert => sub {
+    my ($orig, $self, @args) = @_;
+    my $max = delete $self->{_enforce_creation_cap};
+    return $orig->($self, @args) unless defined $max && $max > 0;
+    my $schema = $self->result_source->schema;
+    return $schema->txn_do(sub {
+        # Lock the owning user row so concurrent creations cannot race past the cap.
+        $schema->resultset('User')->search(
+            { id => $self->user_id },
+            { columns => ['id'], for => 'update' },
+        )->single;
+        my $count = $self->result_source->resultset->search({ user_id => $self->user_id })->count;
+        if ($count >= $max) {
+            ouch 442, "You have reached the maximum number of webhooks allowed ($max).", 'webhook';
+        }
+        return $orig->($self, @args);
+    });
 };
 
 before insert => sub {
