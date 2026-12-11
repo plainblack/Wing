@@ -42,7 +42,7 @@ get '/login' => sub {
 get '/account/verify/secondary/auth' => sub {
     my $user = get_user_by_session_id(permissions => ['edit_my_account']);
     if ($user->verify_secondary_auth(param('token'))) {
-        return redirect param('redirect') || '/';
+        return redirect Wing::Dancer::local_redirect_path(param('redirect'), '/');
     }
     ouch(428, 'Check your email! Please click on the link we emailed you to access the page you requested. You have 30 minutes to click the button in your email.');
 };
@@ -131,7 +131,7 @@ any '/logout' => sub {
         $session->end;
     }
     #session->destroy; #enable if we start using dancer sessions
-    return redirect params->{redirect_after} || '/login';
+    return redirect Wing::Dancer::local_redirect_path(params->{redirect_after}, '/login');
 };
 
 get '/account/apikeys' => sub {
@@ -369,7 +369,14 @@ post '/account/reset-password-code' => sub {
         return template 'account/reset-password-code', {error_message => 'That is an invalid code.'};
     }
     $cache->remove($cache_key);
+    # Secondary auth verification is now scoped per session (2factor-verified-<user_id>-<session_id>),
+    # so the new session started by login($user) below is unverified. Also clear any legacy user-wide
+    # key and any verification attached to the current session on this request.
     $cache->remove('2factor-verified-'.$user->id);
+    my $current_session = eval { get_session() };
+    if (defined $current_session) {
+        $cache->remove('2factor-verified-'.$user->id.'-'.$current_session->id);
+    }
     $user->encrypt_and_set_password($password1);
     return login($user);
 };
@@ -387,6 +394,7 @@ get '/sso' => sub {
     unless (defined $api_key) {
         ouch 440, 'API Key not found.', 'api_key_id';
     }
+    Wing::SSO::verify_api_key_owner($api_key);
     my $postback_uri = string_param('postback_uri');
     unless (Wing::SSO::postback_allowed($api_key, $postback_uri)) {
         ouch 442, 'postback_uri is not allowed for this API Key.', 'postback_uri';
@@ -427,6 +435,7 @@ get '/sso/authorize' => sub {
     }
     my $sso = Wing::SSO->new(id => params->{sso_id}, db => site_db());
     ouch(401, 'User does not match SSO token.') unless $user->id eq $sso->user_id;
+    Wing::SSO::verify_api_key_owner($sso->api_key);
     template 'account/authorize', {
         current_user            => $user,
         sso_id                  => $sso->id,
@@ -443,6 +452,7 @@ post '/sso/authorize' => sub {
     }
     my $sso = Wing::SSO->new(id => params->{sso_id}, db => site_db());
     ouch(401, 'User does not match SSO token.') unless $user->id eq $sso->user_id;
+    Wing::SSO::verify_api_key_owner($sso->api_key);
     $sso->grant_requested_permissions;
     return redirect $sso->consent->redirect;
 };
@@ -467,8 +477,9 @@ post '/account/facebook/delete' => sub {
 };
 
 get '/account/facebook' => sub {
-    if (params->{redirect_after}) {
-        set_cookie redirect_after  => params->{redirect_after};
+    my $redirect_after = Wing::Dancer::local_redirect_path(params->{redirect_after}, '');
+    if ($redirect_after) {
+        set_cookie redirect_after  => $redirect_after;
     }
     my $fb = facebook();
     redirect $fb->auth_uri(+{
@@ -537,7 +548,11 @@ get '/account/profile/:id' => sub {
 
 get '/account/avatar/:id' => sub {
     my $user = fetch_object('User');
-    return redirect 'https:'.$user->determine_avatar_uri;
+    my $uri = $user->determine_avatar_uri;
+    if ($uri =~ m{\A//}) {
+        $uri = 'https:'.$uri;
+    }
+    return redirect $uri;
 };
 
 sub facebook {

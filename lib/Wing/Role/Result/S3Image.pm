@@ -98,6 +98,9 @@ sub extension {
     return '.' . $type;
 }
 
+# Legacy entry point kept for backward compatibility; callers must verify
+# permissions before invoking initialize() since it uploads to S3 immediately.
+# Prefer create_from_upload() for all new and user-facing upload routes.
 sub initialize {
     my ($class, $related_id, $filename, $path, $noresize) = @_;
     my $log = Wing->log;
@@ -106,6 +109,57 @@ sub initialize {
     $self->id(Data::GUID->new->as_string); # want the id and haven't inserted yet
     $self->image_relationship_id($related_id) if $self->has_image_relationship;
     $self->handle_upload($filename, $path, $noresize);
+}
+
+sub delete_uploaded_files {
+    my ($self) = @_;
+    my $filename = $self->filename;
+    my $has_type = $self->metadata && ref $self->metadata eq 'HASH' && $self->file_type;
+    return unless (defined $filename && length $filename) || $has_type;
+    my $s3 = $self->s3;
+    my $bucket = $s3->bucket(Wing->config->get('aws/'.$self->s3_bucket_name));
+    my $prefix = $self->image_relationship_path.$self->id.'/';
+    if (defined $filename && length $filename) {
+        eval { $bucket->delete_key($prefix.$filename) };
+        Wing->log->error("Failed deleting uploaded S3 file $prefix$filename: $@") if $@;
+    }
+    if ($has_type) {
+        my $thumb_key = $prefix.'thumbnail'.$self->extension;
+        eval { $bucket->delete_key($thumb_key) };
+        Wing->log->error("Failed deleting uploaded S3 thumbnail $thumb_key: $@") if $@;
+    }
+}
+
+sub create_from_upload {
+    my ($class, $filename, $path, $params, $current_user, $noresize) = @_;
+    my $log = Wing->log;
+    $log->info('Trying to handle upload for '.$path);
+    $params ||= {};
+    my $self = Wing->db->resultset($class)->new({});
+    $self->id(Data::GUID->new->as_string); # want the id and haven't inserted yet
+    $self->verify_creation_params($params, $current_user);
+    $self->verify_posted_params($params, $current_user);
+    if ($self->has_image_relationship && !$self->image_relationship_id) {
+        my $rel_field = $self->image_relationship_name.'_id';
+        if (exists $params->{$rel_field} && defined $params->{$rel_field} && !ref $params->{$rel_field}) {
+            $self->image_relationship_id($params->{$rel_field});
+        }
+    }
+    $self->can_edit($current_user);
+    unless ($self->can_create($current_user)) {
+        ouch 450, 'Insufficient privileges to create '.$self->wing_object_name.'.';
+    }
+    my $uploaded = 0;
+    eval {
+        $self->handle_upload($filename, $path, $noresize);
+        $uploaded = 1;
+        $self->insert;
+    };
+    if (my $err = $@) {
+        eval { $self->delete_uploaded_files } if $uploaded || $self->{_s3_upload_attempted};
+        die $err;
+    }
+    return $self;
 }
 
 sub verify_image {
@@ -186,6 +240,7 @@ sub upload_file_to_s3 {
     my $bucket = $s3->bucket($config->get('aws/'.$self->s3_bucket_name));
     my $log = Wing->log;
     $log->info('Uploading file '.$path.' to S3.');
+    $self->{_s3_upload_attempted} = 1;
     my $success = eval { $bucket->add_key_filename(
         $self->image_relationship_path.$self->id.'/'.$filename,
         $path,

@@ -175,8 +175,16 @@ before wing_finalize_class => sub {
             dbic    => { data_type => 'varchar', size => 10, is_nullable => 1, default_value => 'username' },
             view    => 'private',
             edit    => 'postable',
-            options => [qw(username real_name email)],
-            _options=> { username => 'Username', real_name => 'Real Name', email => 'Email Address' },
+            options => sub {
+                Wing->config->get('display_name/allow_email')
+                    ? [qw(username real_name email)]
+                    : [qw(username real_name)];
+            },
+            _options=> sub {
+                Wing->config->get('display_name/allow_email')
+                    ? { username => 'Username', real_name => 'Real Name', email => 'Email Address' }
+                    : { username => 'Username', real_name => 'Real Name' };
+            },
         },
         password                => {
             dbic    => { data_type => 'char', size => 50, is_nullable => 1 },
@@ -435,9 +443,18 @@ sub is_chat_staff {
     return $self->is_admin ? 1 : 0;
 }
 
+sub secondary_auth_session_id {
+    my ($self, $session) = @_;
+    $session = $self->current_session if !defined $session && $self->has_current_session;
+    return undef unless defined $session;
+    return ref $session ? $session->id : $session;
+}
+
 sub has_secondary_auth_token {
-    my $self = shift;
-    return Wing->cache->get('2factor-verified-'.$self->id);
+    my ($self, $session) = @_;
+    my $session_id = $self->secondary_auth_session_id($session);
+    return 0 unless defined $session_id && length $session_id;
+    return Wing->cache->get('2factor-verified-'.$self->id.'-'.$session_id) ? 1 : 0;
 }
 
 sub email_secondary_auth_verification {
@@ -453,10 +470,13 @@ sub email_secondary_auth_verification {
 }
 
 sub verify_secondary_auth {
-    my ($self, $token) = @_;
+    my ($self, $token, $session) = @_;
+    return 0 if !defined $token || ref $token || !length $token;
+    my $session_id = $self->secondary_auth_session_id($session);
+    return 0 unless defined $session_id && length $session_id;
     my $cache = Wing->cache;
     my $stored = $cache->get('2factor-verify-'.$self->id);
-    if (defined $token && length $token && defined $stored && $token eq $stored) {
+    if (defined $stored && $token eq $stored) {
         my $claimed = eval {
             $cache->take_authentication_slot('2factor-verify-claim:'.$self->id.':'.$token, 1, 60 * 30);
         };
@@ -466,14 +486,16 @@ sub verify_secondary_auth {
         }
         return 0 unless $claimed;
         $cache->remove('2factor-verify-'.$self->id);
-        return $self->mark_secondary_auth_verified;
+        return $self->mark_secondary_auth_verified($session_id);
     }
     return 0;
 }
 
 sub mark_secondary_auth_verified {
-    my $self = shift;
-    return Wing->cache->set('2factor-verified-'.$self->id, 1, 60 * 60 * 24);
+    my ($self, $session) = @_;
+    my $session_id = $self->secondary_auth_session_id($session);
+    return 0 unless defined $session_id && length $session_id;
+    return Wing->cache->set('2factor-verified-'.$self->id.'-'.$session_id, 1, 60 * 60 * 24);
 }
 
 sub start_session {
@@ -498,7 +520,7 @@ sub display_name {
         return $self->username;
     }
     elsif ($self->use_as_display_name eq 'email') {
-        return $self->email;
+        return Wing->config->get('display_name/allow_email') ? $self->email : $self->username;
     }
     elsif ($self->use_as_display_name eq 'real_name') {
         return $self->real_name;
@@ -653,9 +675,12 @@ sub determine_avatar_uri {
     if ($self->facebook_uid) {
         return '//graph.facebook.com/'.$self->facebook_uid.'/picture';
     }
-    else {
+    my $use_gravatar = Wing->config->get('avatar/gravatar');
+    $use_gravatar = 1 unless defined $use_gravatar;
+    if ($use_gravatar) {
         return '//www.gravatar.com/avatar/'.(eval{md5_hex($self->email)}||'broken').'?s=300';
     }
+    return Wing->config->get('avatar/default_uri') || '//www.gravatar.com/avatar/?d=mp&s=300';
 }
 
 sub user_to_json {

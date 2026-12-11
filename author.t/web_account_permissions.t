@@ -23,7 +23,6 @@ for my $name (qw(denied viewer editor admin)) {
     my $owner = $name eq 'admin'
         ? Wing->db->resultset('User')->create({username => 'account-admin', email => 'account-admin@example.invalid', admin => 1})
         : $user;
-    $owner->mark_secondary_auth_verified;
     my $client = $owner->apikeys->create({name => 'client-'.$name});
     my $permissions = $name eq 'viewer' ? ['view_my_account']
         : $name eq 'editor' ? ['view_my_account', 'edit_my_account'] : [];
@@ -31,6 +30,7 @@ for my $name (qw(denied viewer editor admin)) {
         Wing->db->resultset('APIKeyPermission')->create({user_id => $owner->id, api_key_id => $client->id, permission => $permission});
     }
     $session{$name} = $owner->start_session({sso => 1, api_key_id => $client->id});
+    $owner->mark_secondary_auth_verified($session{$name});
 }
 my $sso_session = $session{editor};
 
@@ -129,6 +129,7 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
             Cookie => 'session_id='.$invalid->id)->code, 200, "$reason SSO session can reauthenticate";
     }
     my $site = $user->start_session({sso => 0});
+    $user->mark_secondary_auth_verified($site);
     my $cookie = 'session_id='.$site->id;
     is $request->(POST 'http://localhost/account/apikey', Cookie => $cookie, Content => [name => 'site-created-key'])->code,
         302, 'site session can create an API key';

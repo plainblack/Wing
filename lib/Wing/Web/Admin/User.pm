@@ -75,7 +75,7 @@ post '/admin/user/:id/become' => sub {
     my $previous_session = $current_user->current_session;
     my $session = $object->start_session({ api_key_id => Wing->config->get('default_api_key'), ip_address => client_ip() });
     $previous_session->end;
-    $object->mark_secondary_auth_verified;
+    $object->mark_secondary_auth_verified($session);
     set_cookie session_id => $session->id,
         Wing::RequestSecurity::session_cookie_options(request, '/');
     return redirect '/';

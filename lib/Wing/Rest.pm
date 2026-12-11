@@ -105,6 +105,9 @@ register generate_create => sub {
         }
         $object->verify_creation_params($params, $current_user);
         $object->verify_posted_params($params, $current_user, get_tracer());
+        unless ($object->can_create($current_user)) {
+            ouch 450, 'Insufficient privileges to create '.$object->wing_object_name.'.';
+        }
         if (defined $options{extra_processing}) {
             $options{extra_processing}->($object, $current_user);
         }

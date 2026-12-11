@@ -25,6 +25,7 @@ post '/api/session/sso/:id' => sub {
     unless ($sso->api_key->private_key eq params->{private_key}) {
         ouch 454, 'Private key does not match SSO token.';
     }
+    Wing::SSO::verify_api_key_owner($sso->api_key);
     $sso->delete;
     ouch(440, 'No user associated with SSO token.') unless $sso->user_id;
     ouch(450, 'The user has not approved this SSO request. Send them back to /sso to approve it.') unless $sso->consented;

@@ -13,6 +13,7 @@ These subroutines get included into L<Wing::Rest> and L<Wing::Web>. These subs a
 use Wing;
 use Data::GUID;
 use Wing::RequestSecurity;
+use Wing::SSO;
 
 set server_tokens   => 0;
 
@@ -487,6 +488,25 @@ register refuse_foreign_sso => sub {
     }
 };
 
+=head2 local_redirect_path(value, [default])
+
+Returns C<value> only if it is a single non-reference string pointing to a safe
+local absolute path (starts with a single C</> not followed by C</> or C<\>, and
+contains no control characters, spaces, or backslashes). Otherwise returns
+C<default> (which defaults to C</>).
+
+=cut
+
+sub Wing::Dancer::local_redirect_path {
+    my ($value, $default) = @_;
+    $default = '/' unless defined $default;
+    return $default if !defined $value || ref $value;
+    return $value if $value =~ m{\A/(?![/\\])[^\x00-\x20\\]*\z};
+    return $default;
+}
+
+register local_redirect_path => \&Wing::Dancer::local_redirect_path;
+
 register login => sub {
     my ($user) = @_;
     refuse_foreign_sso();
@@ -495,6 +515,7 @@ register login => sub {
                 Wing::RequestSecurity::session_cookie_options(request, '/');
     if (params->{sso_id}) {
         my $sso = Wing::SSO->new(id => params->{sso_id}, db => site_db());
+        Wing::SSO::verify_api_key_owner($sso->api_key);
         $sso->user_id($user->id);
         $sso->store;
         if ($sso->has_requested_permissions) {
@@ -509,6 +530,6 @@ register login => sub {
     if (!$uri && defined $cookie && $cookie->value) {
         $uri = $cookie->value;
     }
-    $uri ||= '/account';
+    $uri = Wing::Dancer::local_redirect_path($uri, '/account');
     return redirect $uri;
 };
