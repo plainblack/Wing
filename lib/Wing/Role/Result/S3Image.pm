@@ -213,7 +213,8 @@ sub generate_thumbnail {
     my ($self, $path) = @_;
     my $image = $self->read_image($path);
     my $max = $self->thumbnail_size;
-    $image = $image->scale(xpixels => $max, ypixels => $max, type => 'min') or ouch(500, $image->errstr);
+    my $scaled = $image->scale(xpixels => $max, ypixels => $max, type => 'min') or ouch(500, $image->errstr);
+    $image = $scaled;
     my ($fh, $filename) = tempfile(undef, SUFFIX => $self->extension);
     close $fh;
     unless ($image->write(file => $filename)) {
@@ -227,7 +228,8 @@ sub resize_image {
     my ($self, $path, $filename) = @_;
     my $image = $self->read_image($path);
     if ($image->getwidth > $self->max_image_size) {
-        $image = $image->scale(xpixels => $self->max_image_size) or ouch(500, $image->errstr);
+        my $scaled = $image->scale(xpixels => $self->max_image_size) or ouch(500, $image->errstr);
+        $image = $scaled;
         $image->write(file => $path) or ouch(500, $image->errstr);
     }
     return $path;
