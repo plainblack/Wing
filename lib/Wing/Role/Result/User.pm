@@ -472,7 +472,14 @@ sub has_secondary_auth_token {
     my ($self, $session) = @_;
     my $session_id = $self->secondary_auth_session_id($session);
     return 0 unless defined $session_id && length $session_id;
-    return Wing->cache->get('2factor-verified-'.$self->id.'-'.$session_id) ? 1 : 0;
+    my $cache = Wing->cache;
+    return 0 unless $cache->get('2factor-verified-'.$self->id.'-'.$session_id);
+    my $gen = $cache->get('2factor-gen-'.$self->id);
+    if (defined $gen && length $gen) {
+        my $session_gen = $cache->get('2factor-verified-gen-'.$self->id.'-'.$session_id);
+        return (defined $session_gen && $session_gen eq $gen) ? 1 : 0;
+    }
+    return 1;
 }
 
 sub email_secondary_auth_verification {
@@ -513,7 +520,33 @@ sub mark_secondary_auth_verified {
     my ($self, $session) = @_;
     my $session_id = $self->secondary_auth_session_id($session);
     return 0 unless defined $session_id && length $session_id;
-    return Wing->cache->set('2factor-verified-'.$self->id.'-'.$session_id, 1, 60 * 60 * 24);
+    my $cache = Wing->cache;
+    my $gen = $cache->get('2factor-gen-'.$self->id);
+    if (defined $gen && length $gen) {
+        $cache->set('2factor-verified-gen-'.$self->id.'-'.$session_id, $gen, 60 * 60 * 24);
+    }
+    return $cache->set('2factor-verified-'.$self->id.'-'.$session_id, 1, 60 * 60 * 24);
+}
+
+sub clear_secondary_auth_verified {
+    my ($self, $session) = @_;
+    my $session_id = $self->secondary_auth_session_id($session);
+    return 0 unless defined $session_id && length $session_id;
+    my $cache = Wing->cache;
+    $cache->remove('2factor-verified-gen-'.$self->id.'-'.$session_id);
+    return $cache->remove('2factor-verified-'.$self->id.'-'.$session_id);
+}
+
+sub invalidate_all_secondary_auth {
+    my ($self) = @_;
+    my $cache = Wing->cache;
+    # Bump per-user generation (TTL > 24h verified TTL) so every existing verified session
+    # — including other browsers and rows loaded without current_session (PUT /api/user/:id,
+    # admin edits) — must re-verify the new email address.
+    $cache->set('2factor-gen-'.$self->id, Crypt::PRNG::random_string(16), 60 * 60 * 25);
+    $cache->remove('2factor-verify-'.$self->id);
+    $self->clear_secondary_auth_verified;
+    return 1;
 }
 
 sub start_session {
@@ -664,6 +697,27 @@ sub generate_password_reset_code {
     Wing->cache->set(Wing::Password::reset_code_cache_key($code), $self->id, 60 * 60 * 24);
     return $code;
 }
+
+# Changing a user's email invalidates all sessions' secondary auth and any pending
+# verification token so the new address must be re-verified. Toggling no_email does NOT
+# clear secondary auth so a verified user is never locked out of /account; APIKey and
+# WebHook creation check no_email directly.
+around update => sub {
+    my ($orig, $self, @args) = @_;
+    my %dirty = $self->get_dirty_columns;
+    my $old_email = $self->get_column('email');
+    my $email_changed = exists $dirty{email};
+    if (@args && ref $args[0] eq 'HASH') {
+        if (exists $args[0]{email} && (($args[0]{email} // '') ne ($old_email // ''))) {
+            $email_changed = 1;
+        }
+    }
+    my $result = $orig->($self, @args);
+    if ($email_changed) {
+        $self->invalidate_all_secondary_auth;
+    }
+    return $result;
+};
 
 # While the marker is set, sessions read the user without caching it or waiting on an open transaction's row lock.
 after qw(update delete) => sub {

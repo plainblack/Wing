@@ -182,8 +182,13 @@ sub handle_upload {
     $self->resize_image($path, $filename) unless $noresize;
     $self->verify_image($filename, $path);
     my $thumbnail = $self->generate_thumbnail($path);
-    $self->upload_file_to_s3($path, $self->filename);
-    $self->upload_file_to_s3($thumbnail, 'thumbnail'.$self->extension);
+    eval {
+        $self->upload_file_to_s3($path, $self->filename);
+        $self->upload_file_to_s3($thumbnail, 'thumbnail'.$self->extension);
+    };
+    my $err = $@;
+    unlink $thumbnail if defined $thumbnail && -e $thumbnail;
+    die $err if $err;
     $self->touch;
     return $self;
 }
@@ -194,21 +199,37 @@ sub fix_filename {
     return $filename;
 }
 
+sub read_image {
+    my ($self, $path) = @_;
+    my $image = Imager->new(file => $path, png_ignore_benign_errors => 1);
+    unless ($image) {
+        Wing->log->warn('Could not read uploaded image '.$path.': '.Imager->errstr);
+        ouch 442, 'This image file could not be read. Save it again as a .jpg or .png and upload it again.';
+    }
+    return $image;
+}
+
 sub generate_thumbnail {
     my ($self, $path) = @_;
-    my ($fh, $filename) = tempfile(undef, SUFFIX => $self->extension);
-    my $image = Imager->new(file => $path) or ouch(500, Imager->errstr);
+    my $image = $self->read_image($path);
     my $max = $self->thumbnail_size;
-    $image = $image->scale(xpixels => $max, ypixels => $max, type => 'min') or ouch(500, $image->errstr);
-    $image->write(file => $filename) or ouch(500, $image->errstr);
+    my $scaled = $image->scale(xpixels => $max, ypixels => $max, type => 'min') or ouch(500, $image->errstr);
+    $image = $scaled;
+    my ($fh, $filename) = tempfile(undef, SUFFIX => $self->extension);
+    close $fh;
+    unless ($image->write(file => $filename)) {
+        unlink $filename;
+        ouch(500, $image->errstr);
+    }
     return $filename;
 }
 
 sub resize_image {
     my ($self, $path, $filename) = @_;
-    my $image = Imager->new(file => $path) or ouch(500, Imager->errstr);
+    my $image = $self->read_image($path);
     if ($image->getwidth > $self->max_image_size) {
-        $image = $image->scale(xpixels => $self->max_image_size) or ouch(500, $image->errstr);
+        my $scaled = $image->scale(xpixels => $self->max_image_size) or ouch(500, $image->errstr);
+        $image = $scaled;
         $image->write(file => $path) or ouch(500, $image->errstr);
     }
     return $path;

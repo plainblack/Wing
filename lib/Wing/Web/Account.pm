@@ -239,6 +239,8 @@ post '/account' => sub {
         return redirect '/account/verify/secondary/auth';
     }
     my %params = params;
+    my $old_email = $user->email;
+    my $was_verified = $user->has_secondary_auth_token;
     eval {
         $user->verify_posted_params(\%params, $user);
         my $password1 = string_param('password1');
@@ -256,11 +258,12 @@ post '/account' => sub {
         redirect '/account?error_message='.bleep;
     }
     else {
+        my $email_changed = ($old_email // '') ne ($user->email // '');
         $user->update;
         unless ($user->current_session->sso) {
-            my $was_verified = $user->has_secondary_auth_token;
             login($user); # in case they changed their password; an app must not get a site session
-            if ($was_verified && defined cookies->{session_id} && length cookies->{session_id}->value) {
+            if ($was_verified && !$email_changed
+                && defined cookies->{session_id} && length cookies->{session_id}->value) {
                 $user->mark_secondary_auth_verified(cookies->{session_id}->value);
             }
         }
