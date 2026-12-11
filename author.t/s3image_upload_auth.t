@@ -44,6 +44,9 @@ use Wing;
         my ($self, $params, $user) = @_;
         ouch 441, 'company_id is required.', 'company_id'
             unless defined $params->{company_id} && length $params->{company_id};
+        if (exists $params->{_use_this_id} && $params->{_use_this_id}) {
+            $self->id($params->{_use_this_id});
+        }
     }
     sub verify_posted_params {
         my ($self, $params, $user) = @_;
@@ -158,13 +161,28 @@ use Wing;
     $TestS3UploadImage::insert_calls = 0;
     @TestS3UploadImage::deleted_keys = ();
 
-    my $img = TestS3UploadImage->create_from_upload('good.png', '/tmp/good.png', { company_id => 'comp-3' }, undef);
+    my $img = TestS3UploadImage->create_from_upload('good.png', '/tmp/good.png', { company_id => 'comp-3', _use_this_id => 'VICTIM-ID-123' }, undef);
     isa_ok $img, 'TestS3UploadImage';
     is $img->company_id, 'comp-3', 'relationship id set';
+    isnt $img->id, 'VICTIM-ID-123', '_use_this_id cannot override generated image GUID';
     is $img->filename, 'good.png', 'filename set';
     is $TestS3UploadImage::upload_calls, 1, 'authorized upload ran once';
     is $TestS3UploadImage::insert_calls, 1, 'authorized insert ran once';
     is_deeply \@TestS3UploadImage::deleted_keys, [], 'no S3 delete calls on success';
+
+    # 4. can_edit returning 0 (without throwing) also rejects with 450 and zero S3 calls
+    {
+        local *TestS3UploadImage::can_edit = sub { 0 };
+        $TestS3UploadImage::upload_calls = 0;
+        my $ok_false = eval {
+            TestS3UploadImage->create_from_upload('pic.png', '/tmp/pic.png', { company_id => 'comp-4' }, undef);
+            1;
+        };
+        my $err_false = $@;
+        ok !$ok_false, 'create_from_upload rejects false can_edit return value';
+        ok kiss(450, $err_false), 'false can_edit throws 450';
+        is $TestS3UploadImage::upload_calls, 0, 'false can_edit makes zero S3 upload calls';
+    }
 }
 
 done_testing();

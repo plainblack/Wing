@@ -175,15 +175,14 @@ before wing_finalize_class => sub {
             dbic    => { data_type => 'varchar', size => 10, is_nullable => 1, default_value => 'username' },
             view    => 'private',
             edit    => 'postable',
-            options => sub {
-                Wing->config->get('display_name/allow_email')
-                    ? [qw(username real_name email)]
-                    : [qw(username real_name)];
-            },
-            _options=> sub {
-                Wing->config->get('display_name/allow_email')
-                    ? { username => 'Username', real_name => 'Real Name', email => 'Email Address' }
-                    : { username => 'Username', real_name => 'Real Name' };
+            options => [qw(username real_name email)],
+            _options=> { username => 'Username', real_name => 'Real Name', email => 'Email Address' },
+            filter  => sub {
+                my $value = shift;
+                if (defined $value && $value eq 'email' && !Wing->config->get('display_name/allow_email')) {
+                    return 'username';
+                }
+                return $value;
             },
         },
         password                => {
@@ -245,6 +244,25 @@ around describe => sub {
         $out->{is_admin} = $self->is_admin;
     }
     return $out;
+};
+
+after wing_finalize_class => sub {
+    my ($class) = @_;
+    $class->meta->add_around_method_modifier(field_options => sub {
+        my ($orig, $self, %options) = @_;
+        my $out = $orig->($self, %options);
+        unless (Wing->config->get('display_name/allow_email')) {
+            if (ref $out->{use_as_display_name} eq 'ARRAY') {
+                $out->{use_as_display_name} = [grep { $_ ne 'email' } @{$out->{use_as_display_name}}];
+            }
+            if (ref $out->{_use_as_display_name} eq 'HASH') {
+                my %labels = %{$out->{_use_as_display_name}};
+                delete $labels{email};
+                $out->{_use_as_display_name} = \%labels;
+            }
+        }
+        return $out;
+    });
 };
 
 =head2 Methods

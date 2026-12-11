@@ -145,6 +145,10 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     my $update = $request->(POST 'http://localhost/account', Cookie => $cookie, Content => [real_name => 'Site Owner']);
     is $update->code, 302, 'site session can save account settings';
     like $update->header('Set-Cookie') || '', qr/session_id=/, 'site settings retain login refresh';
+    my ($refreshed_sid) = ($update->header('Set-Cookie') || '') =~ /session_id=([^;]+)/;
+    ok $refreshed_sid, 'POST /account returns refreshed session_id';
+    is $request->(GET 'http://localhost/account', Cookie => 'session_id='.$refreshed_sid)->code,
+        200, 'refreshed session after POST /account retains secondary auth verification';
     my $begin = $request->(GET 'http://localhost/sso?api_key_id='.$key->id.'&postback_uri=native&permission=edit_my_account', Cookie => $cookie);
     is $begin->code, 302, 'site session can begin authorizing an application';
     my ($sso_id) = $begin->header('Location') =~ /sso_id=([^&]+)/;

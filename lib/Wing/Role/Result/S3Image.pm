@@ -134,18 +134,18 @@ sub create_from_upload {
     my ($class, $filename, $path, $params, $current_user, $noresize) = @_;
     my $log = Wing->log;
     $log->info('Trying to handle upload for '.$path);
-    $params ||= {};
+    my %safe_params = %{ $params || {} };
+    # Never allow caller-controlled IDs to overwrite or delete another image's S3 keys.
+    delete $safe_params{_use_this_id};
     my $self = Wing->db->resultset($class)->new({});
-    $self->id(Data::GUID->new->as_string); # want the id and haven't inserted yet
-    $self->verify_creation_params($params, $current_user);
-    $self->verify_posted_params($params, $current_user);
-    if ($self->has_image_relationship && !$self->image_relationship_id) {
-        my $rel_field = $self->image_relationship_name.'_id';
-        if (exists $params->{$rel_field} && defined $params->{$rel_field} && !ref $params->{$rel_field}) {
-            $self->image_relationship_id($params->{$rel_field});
-        }
+    my $generated_id = Data::GUID->new->as_string;
+    $self->id($generated_id); # want the id and haven't inserted yet
+    $self->verify_creation_params(\%safe_params, $current_user);
+    $self->verify_posted_params(\%safe_params, $current_user);
+    $self->id($generated_id);
+    unless ($self->can_edit($current_user)) {
+        ouch 450, 'Insufficient privileges for '.$self->wing_object_name.'.';
     }
-    $self->can_edit($current_user);
     unless ($self->can_create($current_user)) {
         ouch 450, 'Insufficient privileges to create '.$self->wing_object_name.'.';
     }

@@ -32,9 +32,14 @@ my $opts = $user->field_options;
 is_deeply $opts->{use_as_display_name}, ['username', 'real_name'], 'use_as_display_name options omit email by default';
 ok !exists $opts->{_use_as_display_name}{email}, '_use_as_display_name omits email by default';
 
-my $rejected = eval { $user->use_as_display_name('email'); 1 };
-ok !$rejected, 'setting use_as_display_name to email is rejected when allow_email is false';
-ok kiss(442, $@), 'rejecting email display_name throws 442';
+# Saving 'email' while allow_email is false normalizes to 'username' so user copies/syncs don't 442
+$user->use_as_display_name('email');
+is $user->use_as_display_name, 'username', 'setting use_as_display_name to email normalizes to username when allow_email is false';
+my $invalid_choice = eval { $user->use_as_display_name('invalid_choice'); 1 };
+ok !$invalid_choice, 'invalid use_as_display_name value is still rejected';
+ok kiss(442, $@), 'invalid use_as_display_name throws 442';
+$user->set_column(use_as_display_name => 'email');
+$user->update;
 
 # 2. When display_name/allow_email is true, email is allowed
 {

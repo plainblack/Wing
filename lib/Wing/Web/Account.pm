@@ -257,7 +257,13 @@ post '/account' => sub {
     }
     else {
         $user->update;
-        login($user) unless $user->current_session->sso; # in case they changed their password; an app must not get a site session
+        unless ($user->current_session->sso) {
+            my $was_verified = $user->has_secondary_auth_token;
+            login($user); # in case they changed their password; an app must not get a site session
+            if ($was_verified && defined cookies->{session_id} && length cookies->{session_id}->value) {
+                $user->mark_secondary_auth_verified(cookies->{session_id}->value);
+            }
+        }
         redirect '/account?success_message=Updated successfully.';
     }
 };
