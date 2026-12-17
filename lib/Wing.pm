@@ -410,9 +410,6 @@ sub send_templated_email {
             if ($template ne 'reset_password') {
                 $error = bleep;
                 __PACKAGE__->log->fatal('Email Problem: '.$error);
-                use Data::Dumper;
-                __PACKAGE__->log->debug('Parameters: '.Dumper($params));
-                __PACKAGE__->log->debug('Defective Email: '.$email->as_string);
                 $error =~ s/(.*?)\s+Trace begun.*/$1/gms;
             }
             # A 5xx refusal at RCPT names its recipients, and "no recipients" means no To address could be parsed; both will be refused again.
