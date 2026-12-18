@@ -1,6 +1,6 @@
 Please click the link below to confirm your identity.
 
-http://[% sitename %]/account/verify/secondary/auth?token=[% token %]&redirect=[% redirect %]
+https://[% sitename %]/account/verify/secondary/auth?token=[% token %]&redirect=[% redirect %]
 
 NOTE: The link contained in this email is only valid for the next 30 minutes.
 

@@ -1,0 +1,32 @@
+use strict;
+use warnings;
+use Test::More;
+BEGIN {
+    require Config::JSON;
+    my $get = \&Config::JSON::get;
+    no warnings 'redefine';
+    *Config::JSON::get = sub { $_[1] eq 'cachelog' ? 'log' : $get->(@_) };
+}
+use Wing;
+use Log::Log4perl::Appender::TestBuffer;
+
+my $log_config = <<'LOG';
+log4perl.logger = DEBUG, buffer
+log4perl.appender.buffer = Log::Log4perl::Appender::TestBuffer
+log4perl.appender.buffer.layout = SimpleLayout
+LOG
+Log::Log4perl->init(\$log_config);
+
+my $user = Wing->db->resultset('User')->create({username => 'cachelog-user', email => 'cachelog-user@example.invalid'});
+my $session = $user->start_session({ip_address => '127.0.0.1'});
+my $token = $user->issue_secondary_auth_token;
+ok $user->verify_secondary_auth($token, $session), 'the session is confirmed';
+ok $user->has_secondary_auth_token($session), 'the confirmed session is checked';
+$user->invalidate_all_secondary_auth;
+
+my $logged = Log::Log4perl::Appender::TestBuffer->by_name('buffer')->buffer;
+like $logged, qr/CACHE: /, 'cache logging is on';
+unlike $logged, qr/\Q$token\E/, 'cache logging never records a confirmation token';
+unlike $logged, qr/2factor-/, 'cache logging skips secondary-auth keys, which hold tokens and session ids';
+
+done_testing;

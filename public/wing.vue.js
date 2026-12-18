@@ -64,6 +64,7 @@ axios.interceptors.response.use(
         error.response.data.error.data == "secondary_authentication"
       ) {
         options.noAutoHide = true;
+        options.title = "Confirm Your Email";
         var message = [
           "form",
           {

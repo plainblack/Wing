@@ -20,6 +20,7 @@ use Wing::Session;
     sub new { bless {}, shift }
     sub get { $_[0]->{$_[1]} }
     sub set { $_[0]->{$_[1]} = $_[2]; 1 }
+    sub remove { delete $_[0]->{$_[1]}; 1 }
 }
 
 my $cache = AccountAuthCache->new;

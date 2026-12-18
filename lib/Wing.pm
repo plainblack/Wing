@@ -199,6 +199,7 @@ my $_cachelog = $_config->get('cachelog');
         my ($self, $action, $key, $value) = @_;
         return unless defined $_cachelog;
         return if index($key, 'password_reset') == 0;
+        return if index($key, '2factor-') == 0;
         my $out = $value;
         if (ref $out eq 'HASH' || ref $out eq 'ARRAY') {
             $out = to_json($out, {canonical => 1});

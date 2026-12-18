@@ -80,6 +80,7 @@ template($t_alt,'views/markdowneditor_js_include.tt', $vars);
 template($t_alt,'views/markdowneditor_css_include.tt', $vars);
 template($t_alt,'views/wing_ui_css_requirements.tt', $vars);
 template($t_alt,'views/wing_ui_js_requirements.tt', $vars);
+template($t_alt,'views/chat.tt', $vars);
 template($t_alt,'views/error.tt', $vars);
 template($t_alt,'views/admin/users.tt', $vars);
 template($t_alt,'views/admin/user.tt', $vars);

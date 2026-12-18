@@ -42,7 +42,7 @@ get '/login' => sub {
 get '/account/verify/secondary/auth' => sub {
     my $user = get_user_by_session_id(permissions => ['edit_my_account']);
     if ($user->has_secondary_auth_token || $user->verify_secondary_auth(param('token'))) {
-        return redirect Wing::Dancer::local_redirect_path(param('redirect'), '/');
+        return redirect Wing::Dancer::local_redirect_uri(param('redirect'), '/');
     }
     return secondary_auth_page($user,
         link_failed => defined param('token') ? 1 : 0,
@@ -54,7 +54,7 @@ get '/account/verify/secondary/auth' => sub {
 post '/account/verify/secondary/auth' => sub {
     my $user = get_user_by_session_id(permissions => ['edit_my_account']);
     my $redirect = Wing::Dancer::local_redirect_path(param('redirect'), '/account');
-    return redirect $redirect if $user->has_secondary_auth_token;
+    return redirect Wing::Dancer::local_redirect_uri($redirect) if $user->has_secondary_auth_token;
     return secondary_auth_challenge($user, $redirect);
 };
 
@@ -141,7 +141,7 @@ any '/logout' => sub {
         $session->end;
     }
     #session->destroy; #enable if we start using dancer sessions
-    return redirect Wing::Dancer::local_redirect_path(params->{redirect_after}, '/login');
+    return redirect Wing::Dancer::local_redirect_uri(params->{redirect_after}, '/login');
 };
 
 get '/account/apikeys' => sub {

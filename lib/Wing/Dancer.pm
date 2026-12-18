@@ -14,6 +14,7 @@ use Wing;
 use Data::GUID;
 use Wing::RequestSecurity;
 use Wing::SSO;
+use URI;
 
 set server_tokens   => 0;
 
@@ -492,8 +493,8 @@ register refuse_foreign_sso => sub {
 
 Returns C<value> only if it is a single non-reference string pointing to a safe
 local absolute path (starts with a single C</> not followed by C</> or C<\>, and
-contains no control characters, spaces, or backslashes). Otherwise returns
-C<default> (which defaults to C</>).
+contains no control characters, spaces, or backslashes, and no percent-encoded
+control characters). Otherwise returns C<default> (which defaults to C</>).
 
 =cut
 
@@ -501,11 +502,25 @@ sub Wing::Dancer::local_redirect_path {
     my ($value, $default) = @_;
     $default = '/' unless defined $default;
     return $default if !defined $value || ref $value;
-    return $value if $value =~ m{\A/(?![/\\])[^\x00-\x20\\]*\z};
+    return $value if $value =~ m{\A/(?![/\\])[^\x00-\x20\x7f\\]*\z} && $value !~ m{%(?:[01][0-9a-f]|7f)}i;
     return $default;
 }
 
 register local_redirect_path => \&Wing::Dancer::local_redirect_path;
+
+=head2 local_redirect_uri(value, [default])
+
+Returns the absolute URL on this site for C<local_redirect_path(value, default)>,
+with non-ASCII characters escaped as UTF-8. Pass it to C<redirect>: Dancer
+unescapes a relative path, which would change the checked return path.
+
+=cut
+
+sub Wing::Dancer::local_redirect_uri {
+    my $path = Wing::Dancer::local_redirect_path(@_);
+    utf8::encode($path);
+    return URI->new(request->uri_base.$path)->as_string;
+}
 
 register login => sub {
     my ($user) = @_;
@@ -530,6 +545,5 @@ register login => sub {
     if (!$uri && defined $cookie && $cookie->value) {
         $uri = $cookie->value;
     }
-    $uri = Wing::Dancer::local_redirect_path($uri, '/account');
-    return redirect $uri;
+    return redirect Wing::Dancer::local_redirect_uri($uri, '/account');
 };

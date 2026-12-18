@@ -24,6 +24,12 @@ is Wing::Dancer::local_redirect_path('/\\evil.example', '/login'), '/login', 'le
 is Wing::Dancer::local_redirect_path('/foo\\bar', '/login'), '/login', 'embedded backslash rejected';
 is Wing::Dancer::local_redirect_path('/foo bar', '/login'), '/login', 'literal space rejected';
 is Wing::Dancer::local_redirect_path("/foo\r\nLocation: https://evil.example", '/login'), '/login', 'CRLF rejected';
+is Wing::Dancer::local_redirect_path('/foo%0d%0aSet-Cookie:x=1', '/login'), '/login', 'percent-encoded CRLF rejected';
+is Wing::Dancer::local_redirect_path('/foo%0D%0A', '/login'), '/login', 'upper-case percent-encoded CRLF rejected';
+is Wing::Dancer::local_redirect_path('/foo%00', '/login'), '/login', 'percent-encoded NUL rejected';
+is Wing::Dancer::local_redirect_path('/foo%7f', '/login'), '/login', 'percent-encoded DEL rejected';
+is Wing::Dancer::local_redirect_path("/foo\x7f", '/login'), '/login', 'literal DEL rejected';
+is Wing::Dancer::local_redirect_path('/foo?q=%2f%7e%20', '/login'), '/foo?q=%2f%7e%20', 'other percent-encoded bytes allowed';
 is Wing::Dancer::local_redirect_path(['/account'], '/login'), '/login', 'arrayref rejected';
 is Wing::Dancer::local_redirect_path(undef, '/login'), '/login', 'undef returns default';
 is Wing::Dancer::local_redirect_path('', '/login'), '/login', 'empty string returns default';
@@ -46,6 +52,12 @@ test_psgi $app, sub {
         is $res->code, 302, "GET /logout with $bad redirects";
         is $res->header('Location'), 'http://localhost/login', "GET /logout rejects $bad and falls back to /login";
     }
+    my $logout_crlf = $request->(GET 'http://localhost/logout?redirect_after=/account%250d%250aSet-Cookie:%2520x=1');
+    is $logout_crlf->header('Location'), 'http://localhost/login', 'GET /logout rejects an encoded CRLF';
+    my $logout_query = $request->(GET 'http://localhost/logout?redirect_after=%2Fstaff%3Fa%3D%2526b');
+    is $logout_query->header('Location'), 'http://localhost/staff?a=%26b', 'GET /logout keeps an encoded ampersand in the return path';
+    my $logout_unicode = $request->(GET 'http://localhost/logout?redirect_after=%2Ftags%2F%E6%97%A5%C3%A9');
+    is $logout_unicode->header('Location'), 'http://localhost/tags/%E6%97%A5%C3%A9', 'GET /logout escapes a non-ASCII return path as UTF-8';
     my $logout_ok = $request->(GET 'http://localhost/logout?redirect_after=/account');
     is $logout_ok->code, 302, 'GET /logout with local path redirects';
     is $logout_ok->header('Location'), 'http://localhost/account', 'GET /logout preserves safe local path';
@@ -68,6 +80,19 @@ test_psgi $app, sub {
     is $sec_ok->code, 302, 'secondary auth with local redirect redirects';
     is $sec_ok->header('Location'), 'http://localhost/staff', 'secondary auth preserves safe local path';
 
+    my $verified_query = $request->(
+        GET 'http://localhost/account/verify/secondary/auth?redirect=%2Fstaff%3Fa%3D%2526b',
+        Cookie => 'session_id='.$session->id,
+    );
+    is $verified_query->header('Location'), 'http://localhost/staff?a=%26b', 'verified GET keeps an encoded ampersand in the return path';
+
+    my $verified_post = $request->(
+        POST 'http://localhost/account/verify/secondary/auth',
+        Cookie  => 'session_id='.$session->id,
+        Content => [redirect => '/staff?a=%26b'],
+    );
+    is $verified_post->header('Location'), 'http://localhost/staff?a=%26b', 'verified POST keeps an encoded ampersand in the return path';
+
     # POST /login blocks external redirect_after (param and cookie)
     my $login_bad = $request->(POST 'http://localhost/login',
         Content => [login => $user->username, password => 'redir-password', redirect_after => 'https://evil.example']);
@@ -84,6 +109,10 @@ test_psgi $app, sub {
         Content => [login => $user->username, password => 'redir-password', redirect_after => '/account/overview']);
     is $login_ok->code, 302, 'login with safe local redirect_after redirects';
     is $login_ok->header('Location'), 'http://localhost/account/overview', 'login preserves safe local redirect_after';
+
+    my $login_query = $request->(POST 'http://localhost/login',
+        Content => [login => $user->username, password => 'redir-password', redirect_after => '/staff?a=%26b']);
+    is $login_query->header('Location'), 'http://localhost/staff?a=%26b', 'login keeps an encoded ampersand in redirect_after';
 
     # GET /account/facebook only sets redirect_after cookie when safe local path
     {

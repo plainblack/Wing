@@ -479,12 +479,10 @@ sub has_secondary_auth_token {
     return 0 unless defined $session_id && length $session_id;
     my $cache = Wing->cache;
     return 0 unless $cache->get('2factor-verified-'.$self->id.'-'.$session_id);
-    my $gen = $cache->get('2factor-gen-'.$self->id);
-    if (defined $gen && length $gen) {
-        my $session_gen = $cache->get('2factor-verified-gen-'.$self->id.'-'.$session_id);
-        return (defined $session_gen && $session_gen eq $gen) ? 1 : 0;
-    }
-    return 1;
+    my $gen = $cache->get('2factor-gen-'.$self->id) // '';
+    my $session_gen = $cache->get('2factor-verified-gen-'.$self->id.'-'.$session_id) // '';
+    # A session confirmed under a marker the cache has since lost fails closed.
+    return $session_gen eq $gen ? 1 : 0;
 }
 
 sub issue_secondary_auth_token {
@@ -546,6 +544,9 @@ sub mark_secondary_auth_verified {
     if (defined $gen && length $gen) {
         $cache->set('2factor-verified-gen-'.$self->id.'-'.$session_id, $gen, 60 * 60 * 24);
     }
+    else {
+        $cache->remove('2factor-verified-gen-'.$self->id.'-'.$session_id);
+    }
     return $cache->set('2factor-verified-'.$self->id.'-'.$session_id, 1, 60 * 60 * 24);
 }
 
@@ -561,10 +562,8 @@ sub clear_secondary_auth_verified {
 sub invalidate_all_secondary_auth {
     my ($self) = @_;
     my $cache = Wing->cache;
-    # Bump per-user generation (TTL > 24h verified TTL) so every existing verified session
-    # — including other browsers and rows loaded without current_session (PUT /api/user/:id,
-    # admin edits) — must re-verify the new email address.
-    $cache->set('2factor-gen-'.$self->id, Crypt::PRNG::random_string(16), 60 * 60 * 25);
+    # Bump the per-user generation so every verified session and pending link, in any browser or row, must re-verify; it has no expiry so a link issued under it keeps its full 30 minutes.
+    $cache->set('2factor-gen-'.$self->id, Crypt::PRNG::random_string(16), 'never');
     $self->clear_secondary_auth_verified;
     return 1;
 }
