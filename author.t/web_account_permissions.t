@@ -178,7 +178,7 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     ok !$user->has_secondary_auth_token($email_changed_sid),
         'refreshed session after POST /account email change requires re-verification';
     # Re-verify $site cookie before testing legacy POST /account/apikey cap (since email change bumped generation)
-    $user->mark_secondary_auth_verified($site);
+    Wing->db->resultset('User')->find($user->id)->mark_secondary_auth_verified($site);
     # Legacy POST /account/apikey enforces api_keys/max_per_user cap
     {
         local Wing->config->config->{api_keys} = { max_per_user => 1 };

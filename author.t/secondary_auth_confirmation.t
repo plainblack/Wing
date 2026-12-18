@@ -158,4 +158,19 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     unlike $failed->content, qr/does not want any email/, 'failed send page keeps delivery details out of the page';
 });
 
+subtest 'a session confirmed before any email change stays voided after one, even if the cache loses the marker' => sub {
+    my $owner = Wing->db->resultset('User')->create({username => 'confirm-early', email => 'confirm-early@example.invalid'});
+    my $linked = $owner->start_session({ip_address => '127.0.0.1'});
+    my $direct = $owner->start_session({ip_address => '127.0.0.1'});
+    ok $owner->verify_secondary_auth($owner->issue_secondary_auth_token, $linked), 'a link confirms a session before any email change';
+    ok $owner->mark_secondary_auth_verified($direct), 'a session is confirmed directly before any email change';
+    Wing->db->resultset('User')->find($owner->id)->update({email => 'confirm-early-moved@example.invalid'});
+    Wing->cache->remove('2factor-gen-'.$owner->id);
+    my $moved = Wing->db->resultset('User')->find($owner->id);
+    ok !$moved->has_secondary_auth_token($linked), 'a session confirmed by link for the old address stays voided';
+    ok !$moved->has_secondary_auth_token($direct), 'a session confirmed directly for the old address stays voided';
+    ok $moved->verify_secondary_auth($moved->issue_secondary_auth_token, $linked), 'a new link confirms the session for the new address';
+    ok $moved->has_secondary_auth_token($linked), 'the session is confirmed for the new address';
+};
+
 done_testing;

@@ -164,7 +164,7 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
 
         # 6. Per-user cap enforced for non-admin (including concurrent insert race guard F5),
         #    exempt for site admin, enforced for admin SSO session.
-        $user->mark_secondary_auth_verified($browser_session);
+        $fresh_user_row->mark_secondary_auth_verified($browser_session);
         local Wing->config->config->{api_keys} = { max_per_user => 3 };
         # $user currently has 3 keys: dev_key, sso_key, verified-key-1
         my $over_cap = $post_json->($request, '/api/apikey', $browser_session->id, { name => 'over-cap-key' });

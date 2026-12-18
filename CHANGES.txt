@@ -12,6 +12,9 @@ with respect to new features and compatibility changes.
  * Optional cache logging (cachelog) skips 2factor- keys, so it no longer records email confirmation tokens (plainblack/TGC#5126).
  * The secondary_auth email template links over https:// so the confirmation token is not sent over plain HTTP. Existing apps should make the same change in their own var/mkits/secondary_auth.mkit (plainblack/TGC#5126).
  * wing_init_app.pl installs views/chat.tt, which the generated app's chat page renders (plainblack/TGC#5126).
+ * The browser confirm toast for a 450 secondary_authentication error returns to the page with its query string. Apps that load wing.vue.js should bump its cache-bust version (plainblack/TGC#5127).
+ * Optional cache logging (cachelog) also skips session-, user-data-, sso and _is_human keys, so it no longer records session ids, password hashes or SSO tokens (plainblack/TGC#5127).
+ * A confirmed session is bound to the email address it confirmed: 2factor-verified-<user>-<session> now holds { email, gen } instead of 1, and 2factor-verified-gen- is gone. A session confirmed before an email change stays unconfirmed after it even if the cache loses the email-change marker. mark_secondary_auth_verified binds the user object's current email, so call it on a fresh row. Sessions confirmed before this change must confirm again once (plainblack/TGC#5127).
 
 2026-12-16
  * Stop logging email parameters and rendered email bodies to the debug log when SMTP delivery fails in Wing::send_templated_email so verification tokens and user email content are not written to logs (#130).

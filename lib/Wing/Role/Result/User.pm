@@ -344,7 +344,7 @@ If not specified in a hash reference payload, you can set the type as an optiona
 
 =item has_secondary_auth_token ()
 
-A 2 factor authentication token has been verified recently.
+A 2 factor authentication token has been verified recently in this session, for the user's current email address, and no email change has voided it since.
 
 =item email_secondary_auth_verification ([redirect])
 
@@ -478,11 +478,10 @@ sub has_secondary_auth_token {
     my $session_id = $self->secondary_auth_session_id($session);
     return 0 unless defined $session_id && length $session_id;
     my $cache = Wing->cache;
-    return 0 unless $cache->get('2factor-verified-'.$self->id.'-'.$session_id);
-    my $gen = $cache->get('2factor-gen-'.$self->id) // '';
-    my $session_gen = $cache->get('2factor-verified-gen-'.$self->id.'-'.$session_id) // '';
-    # A session confirmed under a marker the cache has since lost fails closed.
-    return $session_gen eq $gen ? 1 : 0;
+    my $verified = $cache->get('2factor-verified-'.$self->id.'-'.$session_id);
+    # The address check keeps a session voided by an email change even if the cache loses the marker; a lost marker alone fails closed.
+    return 0 unless ref $verified eq 'HASH' && length $verified->{email} && $verified->{email} eq lc($self->email // '');
+    return $verified->{gen} eq ($cache->get('2factor-gen-'.$self->id) // '') ? 1 : 0;
 }
 
 sub issue_secondary_auth_token {
@@ -529,34 +528,26 @@ sub verify_secondary_auth {
     }
     return 0 unless $claimed;
     $cache->remove($key);
-    $self->mark_secondary_auth_verified($session_id, $gen);
+    $self->mark_secondary_auth_verified($session_id, $issued);
     return 1 if $self->has_secondary_auth_token($session_id);
     $self->clear_secondary_auth_verified($session_id);
     return 0;
 }
 
 sub mark_secondary_auth_verified {
-    my ($self, $session, $gen) = @_;
+    my ($self, $session, $confirmed) = @_;
     my $session_id = $self->secondary_auth_session_id($session);
     return 0 unless defined $session_id && length $session_id;
     my $cache = Wing->cache;
-    $gen //= $cache->get('2factor-gen-'.$self->id);
-    if (defined $gen && length $gen) {
-        $cache->set('2factor-verified-gen-'.$self->id.'-'.$session_id, $gen, 60 * 60 * 24);
-    }
-    else {
-        $cache->remove('2factor-verified-gen-'.$self->id.'-'.$session_id);
-    }
-    return $cache->set('2factor-verified-'.$self->id.'-'.$session_id, 1, 60 * 60 * 24);
+    $confirmed //= { email => lc($self->email // ''), gen => $cache->get('2factor-gen-'.$self->id) // '' };
+    return $cache->set('2factor-verified-'.$self->id.'-'.$session_id, $confirmed, 60 * 60 * 24);
 }
 
 sub clear_secondary_auth_verified {
     my ($self, $session) = @_;
     my $session_id = $self->secondary_auth_session_id($session);
     return 0 unless defined $session_id && length $session_id;
-    my $cache = Wing->cache;
-    $cache->remove('2factor-verified-gen-'.$self->id.'-'.$session_id);
-    return $cache->remove('2factor-verified-'.$self->id.'-'.$session_id);
+    return Wing->cache->remove('2factor-verified-'.$self->id.'-'.$session_id);
 }
 
 sub invalidate_all_secondary_auth {
