@@ -3,19 +3,17 @@
 <div class="container">
     <h1>Confirm Your Email</h1>
     [% IF send_error %]
-        <p class="alert alert-danger">[% send_error FILTER html %] You are still signed in.</p>
+        <p class="alert alert-danger">[% send_error FILTER html %]</p>
     [% ELSIF link_failed %]
-        <p class="alert alert-warning">This confirmation link no longer works. It was already used, it expired, or your email address changed. You are still signed in.</p>
+        <p class="alert alert-warning">This confirmation link no longer works. It was already used, it expired, or your email address changed.</p>
     [% ELSIF sent %]
-        <p class="alert alert-info">We sent a confirmation email to [% current_user.email FILTER html %]. You are still signed in.</p>
-    [% ELSE %]
-        <p class="alert alert-info">To open this page, confirm your email first. You are still signed in.</p>
+        <p class="alert alert-info">We sent a confirmation email to [% current_user.email FILTER html %].</p>
     [% END %]
-    <ol>
-        <li>Check your inbox for an email from us.</li>
-        <li>Click the button in the newest email within 30 minutes.</li>
-        <li>You come back here, ready to go.</li>
-    </ol>
+    [% IF sent %]
+        <p>You are still signed in. Check your inbox and click the button in the newest email from us within 30 minutes. It brings you back to the page you asked for.</p>
+    [% ELSE %]
+        <p>You are still signed in. To open the page you asked for, send yourself a confirmation email, then click the button in it within 30 minutes.</p>
+    [% END %]
     <form method="post" action="/account/verify/secondary/auth">
         <input type="hidden" name="redirect" value="[% redirect FILTER html %]">
         <button type="submit" class="btn btn-primary">[% IF sent %]Send Another Email[% ELSE %]Send Confirmation Email[% END %]</button>

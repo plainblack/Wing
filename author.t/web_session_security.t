@@ -119,24 +119,24 @@ test_psgi $app, sub {
     my $session2 = $user->start_session({ip_address => '127.0.0.1'});
     $user->current_session($session1);
 
-    Wing->cache->set('2factor-verify-'.$user->id, 'once-token', 60 * 30);
+    my $once_token = $user->issue_secondary_auth_token;
     {
         no warnings 'redefine';
         local *Wing::Cache::remove = sub { return 1 };
-        ok $user->verify_secondary_auth('once-token'), 'valid secondary auth token verifies once';
-        ok !$user->verify_secondary_auth('once-token'), 'secondary auth token claim blocks concurrent replay even before removal';
+        ok $user->verify_secondary_auth($once_token), 'valid secondary auth token verifies once';
+        ok !$user->verify_secondary_auth($once_token), 'secondary auth token claim blocks concurrent replay even before removal';
     }
     ok $user->has_secondary_auth_token($session1), 'session 1 is marked secondary-auth verified';
     ok !$user->has_secondary_auth_token($session2), 'session 2 remains unverified after verifying session 1';
     ok !$user->verify_secondary_auth(['ref-token']), 'non-scalar secondary auth token is rejected';
 
-    Wing->cache->set('2factor-verify-'.$user->id, 'fail-token', 60 * 30);
+    my $fail_token = $user->issue_secondary_auth_token;
     {
         no warnings 'redefine';
         local *Wing::Cache::take_authentication_slot = sub { die "memcached down\n" };
-        ok !$user->verify_secondary_auth('fail-token'), 'secondary auth verification fails closed when atomic claim fails';
+        ok !$user->verify_secondary_auth($fail_token), 'secondary auth verification fails closed when atomic claim fails';
     }
-    Wing->cache->set('2factor-verify-'.$user->id, 'race-2fa', 60 * 30);
+    my $race_token = $user->issue_secondary_auth_token;
     {
         my (@pipes, @writers);
         for (1 .. 4) {
@@ -151,7 +151,7 @@ test_psgi $app, sub {
                 open STDOUT, '>&', $out_w or die $!;
                 exec $^X, "-I$ENV{WING_HOME}/lib", "-I$ENV{WING_APP}/lib", '-e',
                     'use Wing; my ($uid, $tok, $sid) = @ARGV; do { local $/; my $go = <STDIN> }; my $u = Wing->db->resultset("User")->find($uid); print($u->verify_secondary_auth($tok, $sid) ? "1\n" : "0\n");',
-                    $user->id, 'race-2fa', $session2->id;
+                    $user->id, $race_token, $session2->id;
                 die "exec failed: $!";
             }
             close $in_r;

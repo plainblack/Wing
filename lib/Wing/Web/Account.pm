@@ -61,7 +61,7 @@ post '/account/verify/secondary/auth' => sub {
 post '/account/deactivate' => sub {
     my $user = get_user_by_session_id(permissions => ['edit_my_account']);
     unless ($user->has_secondary_auth_token) {
-        return secondary_auth_challenge($user, request->path);
+        return secondary_auth_challenge($user, '/account');
     }
     if ($user->is_password_valid(param('password'))) {
         my $session = get_session();
@@ -173,7 +173,7 @@ get '/account/apikeys/:id' => sub {
 post '/account/apikey' => sub {
     my $user = get_user_by_session_id(permissions => ['edit_my_account']);
     unless ($user->has_secondary_auth_token) {
-        return secondary_auth_challenge($user, request->path);
+        return secondary_auth_challenge($user, '/account/apikeys');
     }
     my $object = site_db()->resultset('APIKey')->new({});
     $object->user($user);
@@ -196,7 +196,7 @@ post '/account/apikey' => sub {
 del '/account/apikey/:id' => sub {
     my $user = get_user_by_session_id(permissions => ['edit_my_account']);
     unless ($user->has_secondary_auth_token) {
-        return secondary_auth_challenge($user, request->path);
+        return secondary_auth_challenge($user, '/account/apikeys');
     }
     my $api_key = fetch_object('APIKey');
     $api_key->can_edit($user);
@@ -208,7 +208,7 @@ del '/account/apikey/:id' => sub {
 post '/account/apikey/:id' => sub {
     my $user = get_user_by_session_id(permissions => ['edit_my_account']);
     unless ($user->has_secondary_auth_token) {
-        return secondary_auth_challenge($user, request->path);
+        return secondary_auth_challenge($user, '/account/apikeys');
     }
     my $object = fetch_object('APIKey');
     $object->can_edit($user);
@@ -239,7 +239,7 @@ get '/account' => sub {
 post '/account' => sub {
     my $user = get_user_by_session_id(permissions => ['edit_my_account']);
     unless ($user->has_secondary_auth_token) {
-        return secondary_auth_challenge($user, request->path);
+        return secondary_auth_challenge($user, '/account');
     }
     my %params = params;
     my $old_email = $user->email;

@@ -10,6 +10,7 @@ use Data::GUID;
 use Ouch;
 use Moose::Role;
 use Crypt::PRNG ();
+use URI::Escape ();
 use Crypt::JWT qw(encode_jwt);
 with 'Wing::Role::Result::Field';
 with 'Wing::Role::Result::DateTimeField';
@@ -347,13 +348,17 @@ A 2 factor authentication token has been verified recently.
 
 =item email_secondary_auth_verification ([redirect])
 
-Send an email to verify a user is who they say they are so we can set a 2 factor auth token. While a token is pending, each email repeats it and restarts its 30 minutes, so every email's link works.
+Send an email to verify a user is who they say they are so we can set a 2 factor auth token. Each email carries its own token from C<issue_secondary_auth_token>, valid for 30 minutes.
 
 =over
 
 =item A partial URL within the site to redirect to after authentication.
 
 =back
+
+=item issue_secondary_auth_token ()
+
+Create and return a single-use token that C<verify_secondary_auth> accepts for 30 minutes, until the user's email address changes.
 
 =item verify_secondary_auth (token)
 
@@ -482,41 +487,44 @@ sub has_secondary_auth_token {
     return 1;
 }
 
+sub issue_secondary_auth_token {
+    my ($self) = @_;
+    my $cache = Wing->cache;
+    my $token = Crypt::PRNG::random_string(8);
+    # Each email gets its own token, so a later email never breaks an earlier one; an email change bumps the generation and voids them all.
+    $cache->set('2factor-verify-'.$self->id.'-'.$token, $cache->get('2factor-gen-'.$self->id) // '', 60 * 30);
+    return $token;
+}
+
 sub email_secondary_auth_verification {
     my ($self, $redirect) = @_;
-    my $cache = Wing->cache;
-    # Reuse the pending token so the button in every earlier email keeps working.
-    my $verify = $cache->get('2factor-verify-'.$self->id);
-    $verify = Crypt::PRNG::random_string(8) unless defined $verify && length $verify;
-    $cache->set('2factor-verify-'.$self->id, $verify, 60 * 30);
-    eval {
-        $self->send_templated_email('secondary_auth', { token => $verify, redirect => $redirect });
-    };
-    if ($@) {
-        ouch 428, 'We need to send you an email to verify you are who you say you are before displaying the page you requested, but received this error when doing so: '.bleep($@).' Please contact customer service to solve this problem.';
+    my $verify = $self->issue_secondary_auth_token;
+    unless (eval { $self->send_templated_email('secondary_auth', { token => $verify, redirect => URI::Escape::uri_escape($redirect // '/') }); 1 }) {
+        my $error = bleep($@);
+        Wing->cache->remove('2factor-verify-'.$self->id.'-'.$verify);
+        ouch 428, 'We need to send you an email to verify you are who you say you are before displaying the page you requested, but received this error when doing so: '.$error.' Please contact customer service to solve this problem.';
     }
 }
 
 sub verify_secondary_auth {
     my ($self, $token, $session) = @_;
-    return 0 if !defined $token || ref $token || !length $token;
+    return 0 if !defined $token || ref $token || $token !~ /\A[A-Za-z0-9]+\z/;
     my $session_id = $self->secondary_auth_session_id($session);
     return 0 unless defined $session_id && length $session_id;
     my $cache = Wing->cache;
-    my $stored = $cache->get('2factor-verify-'.$self->id);
-    if (defined $stored && $token eq $stored) {
-        my $claimed = eval {
-            $cache->take_authentication_slot('2factor-verify-claim:'.$self->id.':'.$token, 1, 60 * 30);
-        };
-        if ($@) {
-            Wing->log->error('Could not claim secondary authentication token. Verify the Memcached::Fast configuration and connection.');
-            return 0;
-        }
-        return 0 unless $claimed;
-        $cache->remove('2factor-verify-'.$self->id);
-        return $self->mark_secondary_auth_verified($session_id);
+    my $key = '2factor-verify-'.$self->id.'-'.$token;
+    my $issued_gen = $cache->get($key);
+    return 0 unless defined $issued_gen && $issued_gen eq ($cache->get('2factor-gen-'.$self->id) // '');
+    my $claimed = eval {
+        $cache->take_authentication_slot('2factor-verify-claim:'.$self->id.':'.$token, 1, 60 * 30);
+    };
+    if ($@) {
+        Wing->log->error('Could not claim secondary authentication token. Verify the Memcached::Fast configuration and connection.');
+        return 0;
     }
-    return 0;
+    return 0 unless $claimed;
+    $cache->remove($key);
+    return $self->mark_secondary_auth_verified($session_id);
 }
 
 sub mark_secondary_auth_verified {
@@ -547,7 +555,6 @@ sub invalidate_all_secondary_auth {
     # — including other browsers and rows loaded without current_session (PUT /api/user/:id,
     # admin edits) — must re-verify the new email address.
     $cache->set('2factor-gen-'.$self->id, Crypt::PRNG::random_string(16), 60 * 60 * 25);
-    $cache->remove('2factor-verify-'.$self->id);
     $self->clear_secondary_auth_verified;
     return 1;
 }

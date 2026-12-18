@@ -135,7 +135,7 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         $user->mark_secondary_auth_verified($second_browser);
         ok $user->has_secondary_auth_token($browser_session), 'browser A is verified before email change';
         ok $user->has_secondary_auth_token($second_browser), 'browser B is verified before email change';
-        Wing->cache->set('2factor-verify-'.$user->id, 'stale-token', 600);
+        my $pending_token = $user->issue_secondary_auth_token;
 
         my $put_email = $request->(HTTP::Request->new(
             'PUT',
@@ -146,7 +146,7 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         is $put_email->code, 200, 'PUT /api/user/:id updates email' or diag $put_email->content;
         ok !$user->has_secondary_auth_token($browser_session), 'PUT /api/user/:id email change invalidates acting session';
         ok !$user->has_secondary_auth_token($second_browser), 'PUT /api/user/:id email change invalidates other verified sessions too';
-        ok !Wing->cache->get('2factor-verify-'.$user->id), 'changing email clears pending verification token';
+        ok !$user->verify_secondary_auth($pending_token, $browser_session), 'a link emailed to the old address no longer confirms';
         my $after_email_change = $post_json->($request, '/api/apikey', $browser_session->id, { name => 'after-email-change' });
         is $after_email_change->code, 450, 'POST /api/apikey requires re-verification after PUT /api/user email change';
         my $after_email_other = $post_json->($request, '/api/apikey', $second_browser->id, { name => 'after-email-change-b' });

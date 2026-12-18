@@ -105,6 +105,7 @@ template($t_alt,'views/account/profile.tt', $vars);
 template($t_alt,'views/account/reset-password-code.tt', $vars);
 template($t_alt,'views/account/reset-password.tt', $vars);
 template($t_alt,'views/account/ssosuccess.tt', $vars);
+template($t_alt,'views/account/verify_secondary_auth.tt', $vars);
 
 # set privs
 system('chmod', '755', glob("$home/bin/*")) == 0 or die "Could not make $home/bin scripts executable.\n";
