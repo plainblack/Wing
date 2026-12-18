@@ -10,6 +10,7 @@ use Dancer::Handler;
 use HTTP::Request::Common qw(GET POST);
 use FindBin;
 use URI;
+use CHI::Constants qw(CHI_Max_Time);
 
 set show_errors => 0;
 set logger => 'null';
@@ -128,6 +129,10 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     $round_trip->update({email => 'confirm-moved@example.invalid'});
     ok !$round_trip->verify_secondary_auth($before_change, $user->start_session({ip_address => '127.0.0.1'})),
         'changing the address away and back still voids earlier links';
+
+    $round_trip->invalidate_all_secondary_auth;
+    is(Wing->cache->get_object('2factor-gen-'.$user->id)->expires_at, CHI_Max_Time,
+        'the email-change marker never expires, so links issued just before it cannot expire early');
 
     my $quiet = Wing->db->resultset('User')->create({
         username => 'confirm-quiet', email => 'confirm-quiet@example.invalid', real_name => 'Quiet Owner', use_as_display_name => 'real_name', no_email => 1,

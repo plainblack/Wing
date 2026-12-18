@@ -7,6 +7,7 @@ with respect to new features and compatibility changes.
 2026-12-18
  * Make email confirmation (secondary auth) clear and reliable: each confirmation email carries its own 30-minute link, so a later email no longer breaks an earlier one (an email change still voids them all); a confirm link opened in an already confirmed session carries on instead of failing; the confirm page shows the signed-in user, says whether the link was used or expired, and can send a new email (new issue_secondary_auth_token method, secondary_auth_challenge and secondary_auth_page keywords, and POST /account/verify/secondary/auth); the email link escapes its return path; form posts resume from a page the link can open; and wing_init_app.pl installs the new view. Browser 450 secondary_authentication errors now offer a button that sends the confirmation email and says what to do next, instead of reading like a sign-in problem (plainblack/TGC#5125).
  * local_redirect_path rejects percent-encoded control characters, and the login, logout and confirm-link redirects send an absolute URL so Dancer does not decode the checked return path (plainblack/TGC#5126).
+ * The email-change marker for confirmation links no longer expires, so a link issued just before it would have expired keeps its full 30 minutes (plainblack/TGC#5126).
 
 2026-12-16
  * Stop logging email parameters and rendered email bodies to the debug log when SMTP delivery fails in Wing::send_templated_email so verification tokens and user email content are not written to logs (#130).

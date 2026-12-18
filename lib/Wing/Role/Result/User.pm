@@ -561,10 +561,8 @@ sub clear_secondary_auth_verified {
 sub invalidate_all_secondary_auth {
     my ($self) = @_;
     my $cache = Wing->cache;
-    # Bump per-user generation (TTL > 24h verified TTL) so every existing verified session
-    # — including other browsers and rows loaded without current_session (PUT /api/user/:id,
-    # admin edits) — must re-verify the new email address.
-    $cache->set('2factor-gen-'.$self->id, Crypt::PRNG::random_string(16), 60 * 60 * 25);
+    # Bump the per-user generation so every verified session and pending link, in any browser or row, must re-verify; it has no expiry so a link issued under it keeps its full 30 minutes.
+    $cache->set('2factor-gen-'.$self->id, Crypt::PRNG::random_string(16));
     $self->clear_secondary_auth_verified;
     return 1;
 }
