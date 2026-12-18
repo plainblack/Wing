@@ -183,6 +183,7 @@ sub stash {
 # cache
 die "'cache' directive missing from config file" unless $_config->get('cache');
 my $_cachelog = $_config->get('cachelog');
+my $_cachelog_skip = $_config->get('cachelog_skip') // [];
 {
     package Wing::Cache;
     use JSON;
@@ -200,6 +201,7 @@ my $_cachelog = $_config->get('cachelog');
         return unless defined $_cachelog;
         # These keys or values hold reset and confirmation tokens, session ids, password hashes or SSO tokens.
         return if $key =~ /\A(?:password_reset|2factor-|session-|user-data-|sso)|_is_human\z/;
+        return if grep { index($key, $_) == 0 } @$_cachelog_skip;
         my $out = $value;
         if (ref $out eq 'HASH' || ref $out eq 'ARRAY') {
             $out = to_json($out, {canonical => 1});
