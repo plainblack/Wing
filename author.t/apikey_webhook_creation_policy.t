@@ -153,18 +153,19 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         is $after_email_other->code, 450, 'other session also blocked on POST /api/apikey after email change';
 
         # Re-verifying browser A restores browser A only; browser B remains unverified
-        $user->mark_secondary_auth_verified($browser_session);
-        ok $user->has_secondary_auth_token($browser_session), 're-verified browser A is valid';
-        ok !$user->has_secondary_auth_token($second_browser), 'browser B remains invalid until separately re-verified';
+        my $changed_user = Wing->db->resultset('User')->find($user->id);
+        $changed_user->mark_secondary_auth_verified($browser_session);
+        ok $changed_user->has_secondary_auth_token($browser_session), 're-verified browser A is valid';
+        ok !$changed_user->has_secondary_auth_token($second_browser), 'browser B remains invalid until separately re-verified';
 
         # Admin updating user email via update({ email => ... }) without current_session also invalidates all sessions
         my $fresh_user_row = Wing->db->resultset('User')->find($user->id);
         $fresh_user_row->update({ email => 'changed-hash-user@example.invalid' });
-        ok !$user->has_secondary_auth_token($browser_session), 'update({ email => ... }) without session invalidates verified sessions';
+        ok !$changed_user->has_secondary_auth_token($browser_session), 'update({ email => ... }) without session invalidates verified sessions';
 
         # 6. Per-user cap enforced for non-admin (including concurrent insert race guard F5),
         #    exempt for site admin, enforced for admin SSO session.
-        $user->mark_secondary_auth_verified($browser_session);
+        $fresh_user_row->mark_secondary_auth_verified($browser_session);
         local Wing->config->config->{api_keys} = { max_per_user => 3 };
         # $user currently has 3 keys: dev_key, sso_key, verified-key-1
         my $over_cap = $post_json->($request, '/api/apikey', $browser_session->id, { name => 'over-cap-key' });

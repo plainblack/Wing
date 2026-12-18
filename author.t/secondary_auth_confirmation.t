@@ -101,6 +101,10 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     my ($href) = $emailed_html[-1] =~ /href="([^"]*verify\/secondary\/auth[^"]*)"/;
     my $returned = $as->($second, GET $href);
     is $returned->header('Location'), 'https://localhost/reports?tab=1&year=2026%22%3E%3Cb%3Ex%3C/b%3E', 'the email link returns to the whole requested page, quotes and all';
+    for my $query ('?note=line1%0Aline2', '?q=a\\b') {
+        my $unsafe = $as->($second, POST 'http://localhost/account/verify/secondary/auth', [redirect => '/reports'.$query]);
+        is $unsafe->header('Location'), 'http://localhost/reports', "a page whose query string cannot be a return path ($query) still returns to that page";
+    }
 
     my $stale = $as->($user->start_session({ip_address => '127.0.0.1'}), GET 'http://localhost/account/verify/secondary/auth?sent=1&token=stale&redirect=/account');
     unlike $stale->content, qr/We sent a confirmation email|Check your inbox/, 'a failed link never claims an email was sent';
@@ -157,5 +161,20 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     like $failed->content, qr/We could not send your confirmation email\./, 'failed send page says no email was sent';
     unlike $failed->content, qr/does not want any email/, 'failed send page keeps delivery details out of the page';
 });
+
+subtest 'a session confirmed before any email change stays voided after one, even if the cache loses the marker' => sub {
+    my $owner = Wing->db->resultset('User')->create({username => 'confirm-early', email => 'confirm-early@example.invalid'});
+    my $linked = $owner->start_session({ip_address => '127.0.0.1'});
+    my $direct = $owner->start_session({ip_address => '127.0.0.1'});
+    ok $owner->verify_secondary_auth($owner->issue_secondary_auth_token, $linked), 'a link confirms a session before any email change';
+    ok $owner->mark_secondary_auth_verified($direct), 'a session is confirmed directly before any email change';
+    Wing->db->resultset('User')->find($owner->id)->update({email => 'confirm-early-moved@example.invalid'});
+    Wing->cache->remove('2factor-gen-'.$owner->id);
+    my $moved = Wing->db->resultset('User')->find($owner->id);
+    ok !$moved->has_secondary_auth_token($linked), 'a session confirmed by link for the old address stays voided';
+    ok !$moved->has_secondary_auth_token($direct), 'a session confirmed directly for the old address stays voided';
+    ok $moved->verify_secondary_auth($moved->issue_secondary_auth_token, $linked), 'a new link confirms the session for the new address';
+    ok $moved->has_secondary_auth_token($linked), 'the session is confirmed for the new address';
+};
 
 done_testing;

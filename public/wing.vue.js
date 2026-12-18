@@ -81,7 +81,7 @@ axios.interceptors.response.use(
                 attrs: {
                   type: "hidden",
                   name: "redirect",
-                  value: window.location.pathname,
+                  value: window.location.pathname + window.location.search,
                 },
               },
             ],
