@@ -28,7 +28,7 @@ my $cache = AccountAuthCache->new;
     no warnings qw(redefine once);
     local *Wing::cache = sub { $cache };
     my $user = TestWing::DB::Result::User->new({
-        id => 'account-user', email => 'account-user@example.invalid', real_name => 'Original name', admin => 0, password => 'original-hash',
+        id => 'account-user', real_name => 'Original name', admin => 0, password => 'original-hash',
     });
     my $session = Wing::Session->new(id => 'browser-session', db => bless({}, 'AccountAuthDatabase'));
     $session->api_key_id(Wing->config->get('default_api_key'));

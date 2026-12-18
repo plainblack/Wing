@@ -344,7 +344,7 @@ If not specified in a hash reference payload, you can set the type as an optiona
 
 =item has_secondary_auth_token ()
 
-A 2 factor authentication token has been verified recently in this session, for the user's current email address, and no email change has voided it since.
+A 2 factor authentication token has been verified recently in this session, for the user's current email address and under the current email-change marker.
 
 =item email_secondary_auth_verification ([redirect])
 
@@ -480,7 +480,7 @@ sub has_secondary_auth_token {
     my $cache = Wing->cache;
     my $verified = $cache->get('2factor-verified-'.$self->id.'-'.$session_id);
     # The address check keeps a session voided by an email change even if the cache loses the marker; a lost marker alone fails closed.
-    return 0 unless ref $verified eq 'HASH' && length $verified->{email} && $verified->{email} eq lc($self->email // '');
+    return 0 unless ref $verified eq 'HASH' && defined $verified->{email} && $verified->{email} eq lc($self->email // '');
     return $verified->{gen} eq ($cache->get('2factor-gen-'.$self->id) // '') ? 1 : 0;
 }
 

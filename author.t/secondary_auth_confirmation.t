@@ -101,6 +101,10 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     my ($href) = $emailed_html[-1] =~ /href="([^"]*verify\/secondary\/auth[^"]*)"/;
     my $returned = $as->($second, GET $href);
     is $returned->header('Location'), 'https://localhost/reports?tab=1&year=2026%22%3E%3Cb%3Ex%3C/b%3E', 'the email link returns to the whole requested page, quotes and all';
+    for my $query ('?note=line1%0Aline2', '?q=a\\b') {
+        my $unsafe = $as->($second, POST 'http://localhost/account/verify/secondary/auth', [redirect => '/reports'.$query]);
+        is $unsafe->header('Location'), 'http://localhost/reports', "a page whose query string cannot be a return path ($query) still returns to that page";
+    }
 
     my $stale = $as->($user->start_session({ip_address => '127.0.0.1'}), GET 'http://localhost/account/verify/secondary/auth?sent=1&token=stale&redirect=/account');
     unlike $stale->content, qr/We sent a confirmation email|Check your inbox/, 'a failed link never claims an email was sent';
