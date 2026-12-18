@@ -47,6 +47,25 @@ register get_user_by_session_id => sub {
 };
 
 
+# Explains email confirmation to a signed-in user and offers to send a new email.
+register secondary_auth_page => sub {
+    my ($user, %vars) = @_;
+    status 428;
+    return template 'account/verify_secondary_auth', { %vars, current_user => $user };
+};
+
+# Emails a confirmation link, then explains it on a page that can send another.
+register secondary_auth_challenge => sub {
+    my ($user, $redirect) = @_;
+    $redirect = Wing::Dancer::local_redirect_path($redirect, '/account');
+    unless (eval { $user->email_secondary_auth_verification($redirect); 1 }) {
+        die $@ unless kiss(428);
+        return secondary_auth_page($user, redirect => $redirect, send_error => $@->message);
+    }
+    # An absolute URI keeps Dancer from unescaping the return path into extra parameters.
+    return redirect uri_for('/account/verify/secondary/auth', { sent => 1, redirect => $redirect });
+};
+
 register get_admin_by_session_id => sub {
     my $user = get_user_by_session_id(@_);
     # No API key permission grants admin rights, so admin pages need a site session.

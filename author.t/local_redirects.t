@@ -52,17 +52,17 @@ test_psgi $app, sub {
 
     # /account/verify/secondary/auth blocks external redirects
     my $session = $user->start_session({ ip_address => '127.0.0.1' });
-    Wing->cache->set('2factor-verify-'.$user->id, 'tok-bad-redir', 60 * 30);
+    my $bad_redirect_token = $user->issue_secondary_auth_token;
     my $sec_bad = $request->(
-        GET 'http://localhost/account/verify/secondary/auth?token=tok-bad-redir&redirect=https://evil.example',
+        GET 'http://localhost/account/verify/secondary/auth?token='.$bad_redirect_token.'&redirect=https://evil.example',
         Cookie => 'session_id='.$session->id,
     );
     is $sec_bad->code, 302, 'secondary auth with external redirect redirects';
     is $sec_bad->header('Location'), 'http://localhost/', 'secondary auth rejects external redirect and falls back to /';
 
-    Wing->cache->set('2factor-verify-'.$user->id, 'tok-good-redir', 60 * 30);
+    my $good_redirect_token = $user->issue_secondary_auth_token;
     my $sec_ok = $request->(
-        GET 'http://localhost/account/verify/secondary/auth?token=tok-good-redir&redirect=/staff',
+        GET 'http://localhost/account/verify/secondary/auth?token='.$good_redirect_token.'&redirect=/staff',
         Cookie => 'session_id='.$session->id,
     );
     is $sec_ok->code, 302, 'secondary auth with local redirect redirects';

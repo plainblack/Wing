@@ -41,17 +41,27 @@ get '/login' => sub {
 
 get '/account/verify/secondary/auth' => sub {
     my $user = get_user_by_session_id(permissions => ['edit_my_account']);
-    if ($user->verify_secondary_auth(param('token'))) {
+    if ($user->has_secondary_auth_token || $user->verify_secondary_auth(param('token'))) {
         return redirect Wing::Dancer::local_redirect_path(param('redirect'), '/');
     }
-    ouch(428, 'Check your email! Please click on the link we emailed you to access the page you requested. You have 30 minutes to click the button in your email.');
+    return secondary_auth_page($user,
+        link_failed => defined param('token') ? 1 : 0,
+        sent        => !defined param('token') && param('sent') ? 1 : 0,
+        redirect    => Wing::Dancer::local_redirect_path(param('redirect'), '/account'),
+    );
+};
+
+post '/account/verify/secondary/auth' => sub {
+    my $user = get_user_by_session_id(permissions => ['edit_my_account']);
+    my $redirect = Wing::Dancer::local_redirect_path(param('redirect'), '/account');
+    return redirect $redirect if $user->has_secondary_auth_token;
+    return secondary_auth_challenge($user, $redirect);
 };
 
 post '/account/deactivate' => sub {
     my $user = get_user_by_session_id(permissions => ['edit_my_account']);
     unless ($user->has_secondary_auth_token) {
-        $user->email_secondary_auth_verification(request->path);
-        return redirect '/account/verify/secondary/auth';
+        return secondary_auth_challenge($user, '/account');
     }
     if ($user->is_password_valid(param('password'))) {
         my $session = get_session();
@@ -137,8 +147,7 @@ any '/logout' => sub {
 get '/account/apikeys' => sub {
     my $user = get_user_by_session_id(permissions => ['view_my_account']);
     unless ($user->has_secondary_auth_token) {
-        $user->email_secondary_auth_verification(request->path);
-        return redirect '/account/verify/secondary/auth';
+        return secondary_auth_challenge($user, request->path);
     }
     my $account = describe($user, current_user => $user, include_relationships => 1);
     template 'account/apikeys', {
@@ -150,8 +159,7 @@ get '/account/apikeys' => sub {
 get '/account/apikeys/:id' => sub {
     my $user = get_user_by_session_id(permissions => ['view_my_account']);
     unless ($user->has_secondary_auth_token) {
-        $user->email_secondary_auth_verification(request->path);
-        return redirect '/account/verify/secondary/auth';
+        return secondary_auth_challenge($user, request->path);
     }
     my $api_key = fetch_object('APIKey');
     $api_key->can_view($user);
@@ -165,8 +173,7 @@ get '/account/apikeys/:id' => sub {
 post '/account/apikey' => sub {
     my $user = get_user_by_session_id(permissions => ['edit_my_account']);
     unless ($user->has_secondary_auth_token) {
-        $user->email_secondary_auth_verification(request->path);
-        return redirect '/account/verify/secondary/auth';
+        return secondary_auth_challenge($user, '/account/apikeys');
     }
     my $object = site_db()->resultset('APIKey')->new({});
     $object->user($user);
@@ -189,8 +196,7 @@ post '/account/apikey' => sub {
 del '/account/apikey/:id' => sub {
     my $user = get_user_by_session_id(permissions => ['edit_my_account']);
     unless ($user->has_secondary_auth_token) {
-        $user->email_secondary_auth_verification(request->path);
-        return redirect '/account/verify/secondary/auth';
+        return secondary_auth_challenge($user, '/account/apikeys');
     }
     my $api_key = fetch_object('APIKey');
     $api_key->can_edit($user);
@@ -202,8 +208,7 @@ del '/account/apikey/:id' => sub {
 post '/account/apikey/:id' => sub {
     my $user = get_user_by_session_id(permissions => ['edit_my_account']);
     unless ($user->has_secondary_auth_token) {
-        $user->email_secondary_auth_verification(request->path);
-        return redirect '/account/verify/secondary/auth';
+        return secondary_auth_challenge($user, '/account/apikeys');
     }
     my $object = fetch_object('APIKey');
     $object->can_edit($user);
@@ -223,8 +228,7 @@ post '/account/apikey/:id' => sub {
 get '/account' => sub {
     my $user = get_user_by_session_id(permissions => ['view_my_account']);
     unless ($user->has_secondary_auth_token) {
-        $user->email_secondary_auth_verification(request->path);
-        return redirect '/account/verify/secondary/auth';
+        return secondary_auth_challenge($user, request->path);
     }
     template 'account/index', {
         current_user => $user,
@@ -235,8 +239,7 @@ get '/account' => sub {
 post '/account' => sub {
     my $user = get_user_by_session_id(permissions => ['edit_my_account']);
     unless ($user->has_secondary_auth_token) {
-        $user->email_secondary_auth_verification(request->path);
-        return redirect '/account/verify/secondary/auth';
+        return secondary_auth_challenge($user, '/account');
     }
     my %params = params;
     my $old_email = $user->email;
