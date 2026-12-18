@@ -110,9 +110,16 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         no warnings 'redefine';
         my $claim = \&Wing::Cache::take_authentication_slot;
         local *Wing::Cache::take_authentication_slot = sub { $user->invalidate_all_secondary_auth; $claim->(@_) };
-        $user->verify_secondary_auth($raced_token, $racing);
+        ok !$user->verify_secondary_auth($raced_token, $racing), 'confirmation reports failure when the email changes mid-check';
     }
     ok !$user->has_secondary_auth_token($racing), 'an email change during confirmation voids the old link';
+
+    my $stale_row = Wing->db->resultset('User')->find($user->id);
+    Wing->db->resultset('User')->find($user->id)->update({email => 'confirm-moved@example.invalid'});
+    my $old_address_token = $stale_row->issue_secondary_auth_token;
+    my $moved = $user->start_session({ip_address => '127.0.0.1'});
+    ok !Wing->db->resultset('User')->find($user->id)->verify_secondary_auth($old_address_token, $moved),
+        'a link sent to the old address by a stale request cannot confirm the new address';
 
     my $quiet = Wing->db->resultset('User')->create({
         username => 'confirm-quiet', email => 'confirm-quiet@example.invalid', real_name => 'Quiet Owner', use_as_display_name => 'real_name', no_email => 1,

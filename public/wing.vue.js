@@ -37,6 +37,7 @@ axios.interceptors.response.use(
   function (error) {
     wing.throbber.done();
     var message = "Error communicating with server.";
+    var options = {};
     if (
       _.isObject(error.response) &&
       _.isObject(error.response.headers) &&
@@ -62,6 +63,7 @@ axios.interceptors.response.use(
         error.response.data.error.code == 450 &&
         error.response.data.error.data == "secondary_authentication"
       ) {
+        options.noAutoHide = true;
         var message = [
           "form",
           {
@@ -105,7 +107,7 @@ axios.interceptors.response.use(
     }
     document.dispatchEvent(new CustomEvent("wing_error", { message: message }));
     if (!wing.suppress_default_axios_errors) {
-      wing.error(message);
+      wing.error(message, options);
     }
     return Promise.reject(error);
   }
@@ -1114,6 +1116,7 @@ const wing = {
         options = this.format_options(options);
         this.$bvToast.toast(this.format_message(message), {
           autoHideDelay: options.ttl || 15000,
+          noAutoHide: options.noAutoHide,
           variant: "danger",
           toaster: "b-toaster-top-center",
           title: options.title || "Error",
@@ -1145,7 +1148,7 @@ const wing = {
    */
 
   error: (message, options) => {
-    wing.toast.error(message);
+    wing.toast.error(message, options);
   },
 
   /*

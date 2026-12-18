@@ -16,7 +16,7 @@ set show_errors => 0;
 set views => $ENV{WING_HOME}.'/var/init/views';
 set engines => {template_toolkit => {start_tag => '[%', end_tag => '%]'}};
 set template => 'template_toolkit';
-my $user = Wing->db->resultset('User')->new({username => 'origin-user'});
+my $user = Wing->db->resultset('User')->new({username => 'origin-user', email => 'origin-user@example.invalid'});
 $user->encrypt_and_set_password('origin-password');
 $user->insert;
 my $code = $user->generate_password_reset_code;
