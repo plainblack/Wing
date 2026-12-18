@@ -153,9 +153,10 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         is $after_email_other->code, 450, 'other session also blocked on POST /api/apikey after email change';
 
         # Re-verifying browser A restores browser A only; browser B remains unverified
-        $user->mark_secondary_auth_verified($browser_session);
-        ok $user->has_secondary_auth_token($browser_session), 're-verified browser A is valid';
-        ok !$user->has_secondary_auth_token($second_browser), 'browser B remains invalid until separately re-verified';
+        my $changed_user = Wing->db->resultset('User')->find($user->id);
+        $changed_user->mark_secondary_auth_verified($browser_session);
+        ok $changed_user->has_secondary_auth_token($browser_session), 're-verified browser A is valid';
+        ok !$changed_user->has_secondary_auth_token($second_browser), 'browser B remains invalid until separately re-verified';
 
         # Admin updating user email via update({ email => ... }) without current_session also invalidates all sessions
         my $fresh_user_row = Wing->db->resultset('User')->find($user->id);
