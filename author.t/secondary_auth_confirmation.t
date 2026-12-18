@@ -100,7 +100,7 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     is_deeply sent_to_confirm($kept->header('Location')), {sent => 1, redirect => $destination}, 'the confirm page keeps the whole requested page';
     my ($href) = $emailed_html[-1] =~ /href="([^"]*verify\/secondary\/auth[^"]*)"/;
     my $returned = $as->($second, GET $href);
-    is $returned->header('Location'), 'https://localhost'.$destination, 'the email link returns to the whole requested page, quotes and all';
+    is $returned->header('Location'), 'https://localhost/reports?tab=1&year=2026%22%3E%3Cb%3Ex%3C/b%3E', 'the email link returns to the whole requested page, quotes and all';
 
     my $stale = $as->($user->start_session({ip_address => '127.0.0.1'}), GET 'http://localhost/account/verify/secondary/auth?sent=1&token=stale&redirect=/account');
     unlike $stale->content, qr/We sent a confirmation email|Check your inbox/, 'a failed link never claims an email was sent';

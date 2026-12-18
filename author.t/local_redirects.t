@@ -28,6 +28,7 @@ is Wing::Dancer::local_redirect_path('/foo%0d%0aSet-Cookie:x=1', '/login'), '/lo
 is Wing::Dancer::local_redirect_path('/foo%0D%0A', '/login'), '/login', 'upper-case percent-encoded CRLF rejected';
 is Wing::Dancer::local_redirect_path('/foo%00', '/login'), '/login', 'percent-encoded NUL rejected';
 is Wing::Dancer::local_redirect_path('/foo%7f', '/login'), '/login', 'percent-encoded DEL rejected';
+is Wing::Dancer::local_redirect_path("/foo\x7f", '/login'), '/login', 'literal DEL rejected';
 is Wing::Dancer::local_redirect_path('/foo?q=%2f%7e%20', '/login'), '/foo?q=%2f%7e%20', 'other percent-encoded bytes allowed';
 is Wing::Dancer::local_redirect_path(['/account'], '/login'), '/login', 'arrayref rejected';
 is Wing::Dancer::local_redirect_path(undef, '/login'), '/login', 'undef returns default';
@@ -55,6 +56,8 @@ test_psgi $app, sub {
     is $logout_crlf->header('Location'), 'http://localhost/login', 'GET /logout rejects an encoded CRLF';
     my $logout_query = $request->(GET 'http://localhost/logout?redirect_after=%2Fstaff%3Fa%3D%2526b');
     is $logout_query->header('Location'), 'http://localhost/staff?a=%26b', 'GET /logout keeps an encoded ampersand in the return path';
+    my $logout_unicode = $request->(GET 'http://localhost/logout?redirect_after=%2Ftags%2F%E6%97%A5%C3%A9');
+    is $logout_unicode->header('Location'), 'http://localhost/tags/%E6%97%A5%C3%A9', 'GET /logout escapes a non-ASCII return path as UTF-8';
     my $logout_ok = $request->(GET 'http://localhost/logout?redirect_after=/account');
     is $logout_ok->code, 302, 'GET /logout with local path redirects';
     is $logout_ok->header('Location'), 'http://localhost/account', 'GET /logout preserves safe local path';
