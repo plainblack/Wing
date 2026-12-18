@@ -121,6 +121,13 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     ok !Wing->db->resultset('User')->find($user->id)->verify_secondary_auth($old_address_token, $moved),
         'a link sent to the old address by a stale request cannot confirm the new address';
 
+    my $round_trip = Wing->db->resultset('User')->find($user->id);
+    my $before_change = $round_trip->issue_secondary_auth_token;
+    $round_trip->update({email => 'confirm-elsewhere@example.invalid'});
+    $round_trip->update({email => 'confirm-moved@example.invalid'});
+    ok !$round_trip->verify_secondary_auth($before_change, $user->start_session({ip_address => '127.0.0.1'})),
+        'changing the address away and back still voids earlier links';
+
     my $quiet = Wing->db->resultset('User')->create({
         username => 'confirm-quiet', email => 'confirm-quiet@example.invalid', real_name => 'Quiet Owner', use_as_display_name => 'real_name', no_email => 1,
     });

@@ -358,7 +358,7 @@ Send an email to verify a user is who they say they are so we can set a 2 factor
 
 =item issue_secondary_auth_token ()
 
-Create and return a single-use token, bound to the user's current email address, that C<verify_secondary_auth> accepts for 30 minutes while the account still has that address.
+Create and return a single-use token, bound to the user's current email address, that C<verify_secondary_auth> accepts for 30 minutes while the account still has that address and C<invalidate_all_secondary_auth> has not run.
 
 =item verify_secondary_auth (token)
 
@@ -489,9 +489,11 @@ sub has_secondary_auth_token {
 
 sub issue_secondary_auth_token {
     my ($self) = @_;
+    my $cache = Wing->cache;
     my $token = Crypt::PRNG::random_string(8);
-    # Each email gets its own token bound to the address it went to, so a later email never breaks an earlier one and an email change voids them all.
-    Wing->cache->set('2factor-verify-'.$self->id.'-'.$token, lc($self->email // ''), 60 * 30);
+    # Each email gets its own token bound to the address it went to and the current generation, so a later email never breaks an earlier one and invalidate_all_secondary_auth voids them all.
+    $cache->set('2factor-verify-'.$self->id.'-'.$token,
+        { email => lc($self->email // ''), gen => $cache->get('2factor-gen-'.$self->id) // '' }, 60 * 30);
     return $token;
 }
 
@@ -512,12 +514,13 @@ sub verify_secondary_auth {
     return 0 unless defined $session_id && length $session_id;
     my $cache = Wing->cache;
     my $key = '2factor-verify-'.$self->id.'-'.$token;
-    my $sent_to = $cache->get($key);
-    return 0 unless defined $sent_to && length $sent_to;
+    my $issued = $cache->get($key);
+    return 0 unless ref $issued eq 'HASH' && length $issued->{email};
     # Read the generation before the address, so an email change after this point still voids the session.
     my $gen = $cache->get('2factor-gen-'.$self->id) // '';
+    return 0 unless $issued->{gen} eq $gen;
     my $current = $self->result_source->resultset->search({id => $self->id})->get_column('email')->single;
-    return 0 unless $sent_to eq lc($current // '');
+    return 0 unless $issued->{email} eq lc($current // '');
     my $claimed = eval {
         $cache->take_authentication_slot('2factor-verify-claim:'.$self->id.':'.$token, 1, 60 * 30);
     };
@@ -528,7 +531,9 @@ sub verify_secondary_auth {
     return 0 unless $claimed;
     $cache->remove($key);
     $self->mark_secondary_auth_verified($session_id, $gen);
-    return $self->has_secondary_auth_token($session_id);
+    return 1 if $self->has_secondary_auth_token($session_id);
+    $self->clear_secondary_auth_verified($session_id);
+    return 0;
 }
 
 sub mark_secondary_auth_verified {
