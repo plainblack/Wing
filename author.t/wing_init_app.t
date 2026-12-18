@@ -36,13 +36,14 @@ find({ no_chdir => 1, wanted => sub {
     is slurp($copy), slurp($File::Find::name), "$relative keeps its template tags";
 } }, $source);
 
-# Wing's account routes render these views, so a new app needs them all.
+# Wing's routes render these views, so a new app needs them all; views/test holds sample class views that no route renders.
 my $views = "$FindBin::Bin/../var/init/views";
 find({ no_chdir => 1, wanted => sub {
     return unless -f;
     (my $relative = $File::Find::name) =~ s{^\Q$views\E/}{};
+    return if $relative =~ m{^test/};
     ok -f "$app/views/$relative", "views/$relative is created";
-} }, "$views/account");
+} }, $views);
 
 sub slurp {
     my $path = shift;
