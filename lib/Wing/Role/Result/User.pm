@@ -544,6 +544,9 @@ sub mark_secondary_auth_verified {
     if (defined $gen && length $gen) {
         $cache->set('2factor-verified-gen-'.$self->id.'-'.$session_id, $gen, 60 * 60 * 24);
     }
+    else {
+        $cache->remove('2factor-verified-gen-'.$self->id.'-'.$session_id);
+    }
     return $cache->set('2factor-verified-'.$self->id.'-'.$session_id, 1, 60 * 60 * 24);
 }
 

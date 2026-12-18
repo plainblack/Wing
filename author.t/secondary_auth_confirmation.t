@@ -144,6 +144,8 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     ok $round_trip->verify_secondary_auth($round_trip->issue_secondary_auth_token, $evicted), 'a session confirms after the email change';
     Wing->cache->remove('2factor-gen-'.$user->id);
     ok !$round_trip->has_secondary_auth_token($evicted), 'losing the email-change marker voids sessions confirmed under it instead of restoring older ones';
+    ok $round_trip->verify_secondary_auth($round_trip->issue_secondary_auth_token, $evicted), 'a new link confirms that session again after the marker is lost';
+    ok $round_trip->has_secondary_auth_token($evicted), 'the session stays confirmed after the new link';
 
     my $quiet = Wing->db->resultset('User')->create({
         username => 'confirm-quiet', email => 'confirm-quiet@example.invalid', real_name => 'Quiet Owner', use_as_display_name => 'real_name', no_email => 1,
