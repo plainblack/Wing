@@ -8,7 +8,6 @@ use Wing::Session;
 use Dancer::Plugin;
 use DateTime::Format::Strptime;
 use Wing::Captcha;
-use URI::Escape qw(uri_escape);
 
 $Template::Stash::PRIVATE = 0; # allows options and whatnot access to templates
 
@@ -58,11 +57,13 @@ register secondary_auth_page => sub {
 # Emails a confirmation link, then explains it on a page that can send another.
 register secondary_auth_challenge => sub {
     my ($user, $redirect) = @_;
+    $redirect = Wing::Dancer::local_redirect_path($redirect, '/account');
     unless (eval { $user->email_secondary_auth_verification($redirect); 1 }) {
         die $@ unless kiss(428);
         return secondary_auth_page($user, redirect => $redirect, send_error => $@->message);
     }
-    return redirect '/account/verify/secondary/auth?sent=1&redirect='.uri_escape($redirect);
+    # An absolute URI keeps Dancer from unescaping the return path into extra parameters.
+    return redirect uri_for('/account/verify/secondary/auth', { sent => 1, redirect => $redirect });
 };
 
 register get_admin_by_session_id => sub {

@@ -46,7 +46,7 @@ get '/account/verify/secondary/auth' => sub {
     }
     return secondary_auth_page($user,
         link_failed => defined param('token') ? 1 : 0,
-        sent        => param('sent') ? 1 : 0,
+        sent        => !defined param('token') && param('sent') ? 1 : 0,
         redirect    => Wing::Dancer::local_redirect_path(param('redirect'), '/account'),
     );
 };

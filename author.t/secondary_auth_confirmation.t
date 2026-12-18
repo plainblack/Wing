@@ -9,6 +9,7 @@ use Plack::Test;
 use Dancer::Handler;
 use HTTP::Request::Common qw(GET POST);
 use FindBin;
+use URI;
 
 set show_errors => 0;
 set logger => 'null';
@@ -36,7 +37,10 @@ my $user = Wing->db->resultset('User')->create({
 });
 my $first = $user->start_session({ip_address => '127.0.0.1'});
 my $second = $user->start_session({ip_address => '127.0.0.1'});
-my $confirm_page = qr{^http://localhost/account/verify/secondary/auth\?sent=1&redirect=/account$};
+sub sent_to_confirm {
+    my $uri = URI->new(shift // '');
+    return $uri->path eq '/account/verify/secondary/auth' ? { $uri->query_form } : undef;
+}
 
 test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     my $request = shift;
@@ -44,7 +48,7 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
 
     my $challenge = $as->($first, GET 'http://localhost/account');
     is $challenge->code, 302, 'unconfirmed session is sent to confirm its email';
-    like $challenge->header('Location'), $confirm_page, 'confirm page knows an email was sent and where to return';
+    is_deeply sent_to_confirm($challenge->header('Location')), {sent => 1, redirect => '/account'}, 'confirm page knows an email was sent and where to return';
     $as->($first, GET 'http://localhost/account');
     is scalar(@emailed_tokens), 2, 'each unconfirmed visit emails a confirmation link';
 
@@ -75,26 +79,40 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
 
     my $resent = $as->($second, POST 'http://localhost/account/verify/secondary/auth', [redirect => '/account/apikeys']);
     is $resent->code, 302, 'sending a new email returns to the confirm page';
-    is $resent->header('Location'), 'http://localhost/account/verify/secondary/auth?sent=1&redirect=/account/apikeys',
+    is_deeply sent_to_confirm($resent->header('Location')), {sent => 1, redirect => '/account/apikeys'},
         'confirm page keeps the requested page';
     is scalar(@emailed_tokens), 3, 'a new email is sent on request';
 
     my $outside = $as->($second, POST 'http://localhost/account/verify/secondary/auth', [redirect => 'https://evil.example']);
-    like $outside->header('Location'), $confirm_page, 'a new email never returns to another site';
+    is_deeply sent_to_confirm($outside->header('Location')), {sent => 1, redirect => '/account'}, 'a new email never returns to another site';
 
     my $done = $as->($first, POST 'http://localhost/account/verify/secondary/auth', [redirect => '/account/apikeys']);
     is $done->header('Location'), 'http://localhost/account/apikeys', 'a confirmed session goes straight to the requested page';
     is scalar(@emailed_tokens), 4, 'a confirmed session is not emailed';
 
     my $destination = '/reports?tab=1&year=2026"><b>x</b>';
-    $as->($second, POST 'http://localhost/account/verify/secondary/auth', [redirect => $destination]);
+    my $kept = $as->($second, POST 'http://localhost/account/verify/secondary/auth', [redirect => $destination]);
+    is_deeply sent_to_confirm($kept->header('Location')), {sent => 1, redirect => $destination}, 'the confirm page keeps the whole requested page';
     my ($href) = $emailed_html[-1] =~ /href="([^"]*verify\/secondary\/auth[^"]*)"/;
     my $returned = $as->($second, GET $href);
     is $returned->header('Location'), 'http://localhost'.$destination, 'the email link returns to the whole requested page, quotes and all';
 
+    my $stale = $as->($user->start_session({ip_address => '127.0.0.1'}), GET 'http://localhost/account/verify/secondary/auth?sent=1&token=stale&redirect=/account');
+    unlike $stale->content, qr/We sent a confirmation email|Check your inbox/, 'a failed link never claims an email was sent';
+
     my $later = $user->start_session({ip_address => '127.0.0.1'});
     my $deactivate = $as->($later, POST 'http://localhost/account/deactivate', [password => 'unused']);
-    like $deactivate->header('Location'), $confirm_page, 'a form post resumes from a page the email link can open';
+    is_deeply sent_to_confirm($deactivate->header('Location')), {sent => 1, redirect => '/account'}, 'a form post resumes from a page the email link can open';
+
+    my $racing = $user->start_session({ip_address => '127.0.0.1'});
+    my $raced_token = $user->issue_secondary_auth_token;
+    {
+        no warnings 'redefine';
+        my $claim = \&Wing::Cache::take_authentication_slot;
+        local *Wing::Cache::take_authentication_slot = sub { $user->invalidate_all_secondary_auth; $claim->(@_) };
+        $user->verify_secondary_auth($raced_token, $racing);
+    }
+    ok !$user->has_secondary_auth_token($racing), 'an email change during confirmation voids the old link';
 
     my $quiet = Wing->db->resultset('User')->create({
         username => 'confirm-quiet', email => 'confirm-quiet@example.invalid', real_name => 'Quiet Owner', use_as_display_name => 'real_name', no_email => 1,

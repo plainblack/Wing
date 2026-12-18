@@ -63,22 +63,31 @@ axios.interceptors.response.use(
         error.response.data.error.data == "secondary_authentication"
       ) {
         var message = [
-          "div",
-          {},
+          "form",
+          {
+            attrs: {
+              method: "post",
+              action: "/account/verify/secondary/auth",
+            },
+          },
           [
             "Please confirm your email to do that. You are still signed in. ",
             [
-              "a",
+              "input",
               {
                 attrs: {
-                  href:
-                    "/account/verify/secondary/auth?redirect=" +
-                    encodeURIComponent(window.location.pathname),
+                  type: "hidden",
+                  name: "redirect",
+                  value: window.location.pathname,
                 },
-                class: "btn btn-primary btn-sm",
               },
-              "Confirm my email",
             ],
+            [
+              "button",
+              { attrs: { type: "submit" }, class: "btn btn-primary btn-sm" },
+              "Send confirmation email",
+            ],
+            " Then check your inbox and click the button in the newest email within 30 minutes.",
           ],
         ];
       } else {

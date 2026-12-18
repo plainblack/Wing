@@ -491,15 +491,18 @@ sub issue_secondary_auth_token {
     my ($self) = @_;
     my $cache = Wing->cache;
     my $token = Crypt::PRNG::random_string(8);
+    my $gen = $cache->get('2factor-gen-'.$self->id) // '';
+    # Keep the generation alive at least as long as the token it guards.
+    $cache->set('2factor-gen-'.$self->id, $gen, 60 * 60 * 25) if length $gen;
     # Each email gets its own token, so a later email never breaks an earlier one; an email change bumps the generation and voids them all.
-    $cache->set('2factor-verify-'.$self->id.'-'.$token, $cache->get('2factor-gen-'.$self->id) // '', 60 * 30);
+    $cache->set('2factor-verify-'.$self->id.'-'.$token, $gen, 60 * 30);
     return $token;
 }
 
 sub email_secondary_auth_verification {
     my ($self, $redirect) = @_;
     my $verify = $self->issue_secondary_auth_token;
-    unless (eval { $self->send_templated_email('secondary_auth', { token => $verify, redirect => URI::Escape::uri_escape($redirect // '/') }); 1 }) {
+    unless (eval { $self->send_templated_email('secondary_auth', { token => $verify, redirect => URI::Escape::uri_escape_utf8($redirect // '/') }); 1 }) {
         my $error = bleep($@);
         Wing->cache->remove('2factor-verify-'.$self->id.'-'.$verify);
         ouch 428, 'We need to send you an email to verify you are who you say you are before displaying the page you requested, but received this error when doing so: '.$error.' Please contact customer service to solve this problem.';
@@ -524,15 +527,16 @@ sub verify_secondary_auth {
     }
     return 0 unless $claimed;
     $cache->remove($key);
-    return $self->mark_secondary_auth_verified($session_id);
+    # Mark with the generation the token was issued under, so an email change mid-check still voids it.
+    return $self->mark_secondary_auth_verified($session_id, $issued_gen);
 }
 
 sub mark_secondary_auth_verified {
-    my ($self, $session) = @_;
+    my ($self, $session, $gen) = @_;
     my $session_id = $self->secondary_auth_session_id($session);
     return 0 unless defined $session_id && length $session_id;
     my $cache = Wing->cache;
-    my $gen = $cache->get('2factor-gen-'.$self->id);
+    $gen //= $cache->get('2factor-gen-'.$self->id);
     if (defined $gen && length $gen) {
         $cache->set('2factor-verified-gen-'.$self->id.'-'.$session_id, $gen, 60 * 60 * 24);
     }
