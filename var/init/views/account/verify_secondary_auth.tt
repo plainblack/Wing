@@ -12,7 +12,7 @@
     [% IF sent %]
         <p>You are still signed in. Check your inbox and click the button in the newest email from us within 30 minutes. It brings you back to the page you asked for.</p>
     [% ELSE %]
-        <p>You are still signed in. To open the page you asked for, send yourself a confirmation email, then click the button in it within 30 minutes.</p>
+        <p>You are still signed in. To open the page you asked for, send yourself a confirmation email, then check your inbox and click the button in the newest email from us within 30 minutes.</p>
     [% END %]
     <form method="post" action="/account/verify/secondary/auth">
         <input type="hidden" name="redirect" value="[% redirect FILTER html %]">

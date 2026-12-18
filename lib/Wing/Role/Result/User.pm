@@ -503,7 +503,8 @@ sub email_secondary_auth_verification {
     unless (eval { $self->send_templated_email('secondary_auth', { token => $verify, redirect => URI::Escape::uri_escape_utf8($redirect // '/') }); 1 }) {
         my $error = bleep($@);
         Wing->cache->remove('2factor-verify-'.$self->id.'-'.$verify);
-        ouch 428, 'We need to send you an email to verify you are who you say you are before displaying the page you requested, but received this error when doing so: '.$error.' Please contact customer service to solve this problem.';
+        Wing->log->error('Could not send a confirmation email to user '.$self->id.': '.$error);
+        ouch 428, 'We could not send your confirmation email. Check that the email address on your account is right and try again, or contact customer service.';
     }
 }
 

@@ -74,7 +74,8 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     my $used = $as->($second, GET $link);
     is $used->code, 428, 'a used link does not confirm another session';
     like $used->content, qr/no longer works/, 'used link page says the link no longer works';
-    unlike $used->content, qr/We sent a confirmation email|Check your inbox/, 'used link page does not claim an email was sent';
+    unlike $used->content, qr/We sent a confirmation email/, 'used link page does not claim an email was sent';
+    like $used->content, qr/check your inbox and click the button in the newest email from us within 30 minutes/, 'used link page says what to do after sending';
     like $used->content, qr{action="/account/verify/secondary/auth"}, 'used link page can send a new email';
 
     my $resent = $as->($second, POST 'http://localhost/account/verify/secondary/auth', [redirect => '/account/apikeys']);
@@ -135,7 +136,8 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     is $failed->code, 428, 'an email that cannot be sent still asks for confirmation';
     like $failed->content, qr/Quiet Owner/, 'failed send page shows the signed-in user';
     unlike $failed->content, qr/Log In|Login/, 'failed send page does not read like a sign-in prompt';
-    like $failed->content, qr/does not want any email/, 'failed send page says why no email was sent';
+    like $failed->content, qr/We could not send your confirmation email\./, 'failed send page says no email was sent';
+    unlike $failed->content, qr/does not want any email/, 'failed send page keeps delivery details out of the page';
 });
 
 done_testing;

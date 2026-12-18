@@ -49,6 +49,8 @@ subtest 'failed secondary_auth send does not log the verification token or email
 
     my $logs = $buffer->buffer;
     like($logs, qr/FATAL - Email Problem: 451 temporary SMTP failure/, 'fatal SMTP failure is logged');
+    like($logs, qr/ERROR - Could not send a confirmation email to user \Q@{[$user->id]}\E: .*451 temporary SMTP failure/, 'the delivery error behind a failed confirmation email is logged');
+    unlike(eval { $err->message } // '', qr/451/, 'the customer message leaves out delivery details');
     is(index($logs, $rendered_token), -1, 'verification token is not written to logs');
     unlike($logs, qr/Parameters:/, 'email parameters are not dumped to logs');
     unlike($logs, qr/Defective Email:/, 'rendered email body is not written to logs');
