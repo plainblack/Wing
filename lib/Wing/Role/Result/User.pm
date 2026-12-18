@@ -479,12 +479,10 @@ sub has_secondary_auth_token {
     return 0 unless defined $session_id && length $session_id;
     my $cache = Wing->cache;
     return 0 unless $cache->get('2factor-verified-'.$self->id.'-'.$session_id);
-    my $gen = $cache->get('2factor-gen-'.$self->id);
-    if (defined $gen && length $gen) {
-        my $session_gen = $cache->get('2factor-verified-gen-'.$self->id.'-'.$session_id);
-        return (defined $session_gen && $session_gen eq $gen) ? 1 : 0;
-    }
-    return 1;
+    my $gen = $cache->get('2factor-gen-'.$self->id) // '';
+    my $session_gen = $cache->get('2factor-verified-gen-'.$self->id.'-'.$session_id) // '';
+    # A session confirmed under a marker the cache has since lost fails closed.
+    return $session_gen eq $gen ? 1 : 0;
 }
 
 sub issue_secondary_auth_token {
@@ -562,7 +560,7 @@ sub invalidate_all_secondary_auth {
     my ($self) = @_;
     my $cache = Wing->cache;
     # Bump the per-user generation so every verified session and pending link, in any browser or row, must re-verify; it has no expiry so a link issued under it keeps its full 30 minutes.
-    $cache->set('2factor-gen-'.$self->id, Crypt::PRNG::random_string(16));
+    $cache->set('2factor-gen-'.$self->id, Crypt::PRNG::random_string(16), 'never');
     $self->clear_secondary_auth_verified;
     return 1;
 }

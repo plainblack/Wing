@@ -133,9 +133,17 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     ok !$round_trip->verify_secondary_auth($before_change, $user->start_session({ip_address => '127.0.0.1'})),
         'changing the address away and back still voids earlier links';
 
-    $round_trip->invalidate_all_secondary_auth;
+    {
+        local $config->{cache} = {%{$config->{cache}}, expires_in => 60};
+        $round_trip->invalidate_all_secondary_auth;
+    }
     is(Wing->cache->get_object('2factor-gen-'.$user->id)->expires_at, CHI_Max_Time,
-        'the email-change marker never expires, so links issued just before it cannot expire early');
+        'the email-change marker never expires, even with a cache default, so links issued just before it cannot expire early');
+
+    my $evicted = $user->start_session({ip_address => '127.0.0.1'});
+    ok $round_trip->verify_secondary_auth($round_trip->issue_secondary_auth_token, $evicted), 'a session confirms after the email change';
+    Wing->cache->remove('2factor-gen-'.$user->id);
+    ok !$round_trip->has_secondary_auth_token($evicted), 'losing the email-change marker voids sessions confirmed under it instead of restoring older ones';
 
     my $quiet = Wing->db->resultset('User')->create({
         username => 'confirm-quiet', email => 'confirm-quiet@example.invalid', real_name => 'Quiet Owner', use_as_display_name => 'real_name', no_email => 1,
