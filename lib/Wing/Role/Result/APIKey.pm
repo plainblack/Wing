@@ -116,7 +116,7 @@ after verify_creation_params => sub {
     }
 
     unless ($current_user->has_secondary_auth_token) {
-        ouch 450, 'Secondary authentication required. Open your account settings and follow the verification email before creating an API key.', 'secondary_authentication';
+        ouch 450, 'Please confirm your email before creating an API key. You are still signed in. Open your account settings to get a confirmation email, then click the button in the newest email within 30 minutes.', 'secondary_authentication';
     }
 
     unless ($is_site_admin) {

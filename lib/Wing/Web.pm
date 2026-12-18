@@ -8,6 +8,7 @@ use Wing::Session;
 use Dancer::Plugin;
 use DateTime::Format::Strptime;
 use Wing::Captcha;
+use URI::Escape qw(uri_escape);
 
 $Template::Stash::PRIVATE = 0; # allows options and whatnot access to templates
 
@@ -46,6 +47,23 @@ register get_user_by_session_id => sub {
     ouch 401, 'You must log in to do that.'
 };
 
+
+# Explains email confirmation to a signed-in user and offers to send a new email.
+register secondary_auth_page => sub {
+    my ($user, %vars) = @_;
+    status 428;
+    return template 'account/verify_secondary_auth', { %vars, current_user => $user };
+};
+
+# Emails a confirmation link, then explains it on a page that can send another.
+register secondary_auth_challenge => sub {
+    my ($user, $redirect) = @_;
+    unless (eval { $user->email_secondary_auth_verification($redirect); 1 }) {
+        die $@ unless kiss(428);
+        return secondary_auth_page($user, redirect => $redirect, send_error => $@->message);
+    }
+    return redirect '/account/verify/secondary/auth?sent=1&redirect='.uri_escape($redirect);
+};
 
 register get_admin_by_session_id => sub {
     my $user = get_user_by_session_id(@_);

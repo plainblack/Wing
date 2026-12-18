@@ -4,6 +4,9 @@ This file tracks the changes to Wing over time. Especially
 with respect to new features and compatibility changes.
 ==========================================================
 
+2026-12-18
+ * Make email confirmation (secondary auth) clear and reliable: each confirmation email repeats the pending link so earlier emails keep working, a confirm link opened in an already confirmed session carries on instead of failing, and the confirm page shows the signed-in user, says whether the link was used or replaced, and can send a new email (new secondary_auth_challenge keyword and POST /account/verify/secondary/auth). Browser 450 secondary_authentication errors now offer a confirm button instead of reading like a sign-in problem (plainblack/TGC#5125).
+
 2026-12-16
  * Stop logging email parameters and rendered email bodies to the debug log when SMTP delivery fails in Wing::send_templated_email so verification tokens and user email content are not written to logs (#130).
 

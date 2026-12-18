@@ -312,7 +312,7 @@ after verify_creation_params => sub {
     my $is_api_or_sso_session = defined $session
         && ($session->sso || (defined $session_key && length $session_key && (!defined $browser_key || $session_key ne $browser_key)));
     if (!$is_api_or_sso_session && !$current_user->has_secondary_auth_token) {
-        ouch 450, 'Secondary authentication required. Open your account settings and follow the verification email before creating a webhook.', 'secondary_authentication';
+        ouch 450, 'Please confirm your email before creating a webhook. You are still signed in. Open your account settings to get a confirmation email, then click the button in the newest email within 30 minutes.', 'secondary_authentication';
     }
 
     unless ($is_site_admin) {

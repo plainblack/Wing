@@ -58,6 +58,29 @@ axios.interceptors.response.use(
             " to do that.",
           ],
         ];
+      } else if (
+        error.response.data.error.code == 450 &&
+        error.response.data.error.data == "secondary_authentication"
+      ) {
+        var message = [
+          "div",
+          {},
+          [
+            "Please confirm your email to do that. You are still signed in. ",
+            [
+              "a",
+              {
+                attrs: {
+                  href:
+                    "/account/verify/secondary/auth?redirect=" +
+                    encodeURIComponent(window.location.pathname),
+                },
+                class: "btn btn-primary btn-sm",
+              },
+              "Confirm my email",
+            ],
+          ],
+        ];
       } else {
         message = error.response.data.error.message;
         var matches = message.split(/ /);

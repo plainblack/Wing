@@ -347,7 +347,7 @@ A 2 factor authentication token has been verified recently.
 
 =item email_secondary_auth_verification ([redirect])
 
-Send an email to verify a user is who they say they are so we can set a 2 factor auth token.
+Send an email to verify a user is who they say they are so we can set a 2 factor auth token. While a token is pending, each email repeats it and restarts its 30 minutes, so every email's link works.
 
 =over
 
@@ -484,8 +484,11 @@ sub has_secondary_auth_token {
 
 sub email_secondary_auth_verification {
     my ($self, $redirect) = @_;
-    my $verify = Crypt::PRNG::random_string(8);
-    Wing->cache->set('2factor-verify-'.$self->id, $verify, 60 * 30);
+    my $cache = Wing->cache;
+    # Reuse the pending token so the button in every earlier email keeps working.
+    my $verify = $cache->get('2factor-verify-'.$self->id);
+    $verify = Crypt::PRNG::random_string(8) unless defined $verify && length $verify;
+    $cache->set('2factor-verify-'.$self->id, $verify, 60 * 30);
     eval {
         $self->send_templated_email('secondary_auth', { token => $verify, redirect => $redirect });
     };
@@ -643,7 +646,7 @@ before verify_posted_params => sub {
         if (!$session->sso
             && (!defined $session_key || (defined $browser_key && $session_key eq $browser_key))
             && !$current_user->has_secondary_auth_token) {
-            ouch 450, 'Secondary authentication required. Open your account settings and follow the verification email before saving changes.', 'secondary_authentication';
+            ouch 450, 'Please confirm your email before saving changes. You are still signed in. Open your account settings to get a confirmation email, then click the button in the newest email within 30 minutes.', 'secondary_authentication';
         }
     }
     # password is not a postable field, so the parameter loop never checks who may set it
