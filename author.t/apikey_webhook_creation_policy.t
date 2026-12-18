@@ -161,7 +161,7 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         # Admin updating user email via update({ email => ... }) without current_session also invalidates all sessions
         my $fresh_user_row = Wing->db->resultset('User')->find($user->id);
         $fresh_user_row->update({ email => 'changed-hash-user@example.invalid' });
-        ok !$user->has_secondary_auth_token($browser_session), 'update({ email => ... }) without session invalidates verified sessions';
+        ok !$changed_user->has_secondary_auth_token($browser_session), 'update({ email => ... }) without session invalidates verified sessions';
 
         # 6. Per-user cap enforced for non-admin (including concurrent insert race guard F5),
         #    exempt for site admin, enforced for admin SSO session.
