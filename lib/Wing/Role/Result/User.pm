@@ -481,7 +481,7 @@ sub has_secondary_auth_token {
     my $verified = $cache->get('2factor-verified-'.$self->id.'-'.$session_id);
     # The address check keeps a session voided by an email change even if the cache loses the marker; a lost marker alone fails closed.
     return 0 unless ref $verified eq 'HASH' && defined $verified->{email} && $verified->{email} eq lc($self->email // '');
-    return $verified->{gen} eq ($cache->get('2factor-gen-'.$self->id) // '') ? 1 : 0;
+    return ($verified->{gen} // '') eq ($cache->get('2factor-gen-'.$self->id) // '') ? 1 : 0;
 }
 
 sub issue_secondary_auth_token {
