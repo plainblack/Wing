@@ -492,7 +492,8 @@ register refuse_foreign_sso => sub {
 
 Returns C<value> only if it is a single non-reference string pointing to a safe
 local absolute path (starts with a single C</> not followed by C</> or C<\>, and
-contains no control characters, spaces, or backslashes). Otherwise returns
+contains no control characters, spaces, or backslashes, whether literal or
+percent-encoded). Otherwise returns
 C<default> (which defaults to C</>).
 
 =cut
@@ -501,7 +502,7 @@ sub Wing::Dancer::local_redirect_path {
     my ($value, $default) = @_;
     $default = '/' unless defined $default;
     return $default if !defined $value || ref $value;
-    return $value if $value =~ m{\A/(?![/\\])[^\x00-\x20\\]*\z};
+    return $value if $value =~ m{\A/(?![/\\])[^\x00-\x20\\]*\z} && $value !~ m{%(?:[01][0-9a-f]|7f)}i;
     return $default;
 }
 
@@ -530,6 +531,6 @@ register login => sub {
     if (!$uri && defined $cookie && $cookie->value) {
         $uri = $cookie->value;
     }
-    $uri = Wing::Dancer::local_redirect_path($uri, '/account');
-    return redirect $uri;
+    # An absolute URI keeps Dancer from unescaping the checked return path.
+    return redirect request->uri_base.Wing::Dancer::local_redirect_path($uri, '/account');
 };
