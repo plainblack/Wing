@@ -10,6 +10,7 @@ with respect to new features and compatibility changes.
  * The email-change marker for confirmation links no longer expires, so a link issued just before it would have expired keeps its full 30 minutes (plainblack/TGC#5126).
  * The browser toast for a 450 secondary_authentication error is titled "Confirm Your Email" instead of "Error" (plainblack/TGC#5126).
  * Optional cache logging (cachelog) skips 2factor- keys, so it no longer records email confirmation tokens (plainblack/TGC#5126).
+ * The secondary_auth email template links over https:// so the confirmation token is never sent over plain HTTP (plainblack/TGC#5126).
 
 2026-12-16
  * Stop logging email parameters and rendered email bodies to the debug log when SMTP delivery fails in Wing::send_templated_email so verification tokens and user email content are not written to logs (#130).

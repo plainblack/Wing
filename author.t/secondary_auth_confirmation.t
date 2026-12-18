@@ -21,7 +21,7 @@ set template => 'template_toolkit';
 my $config = Wing->config->config;
 local $config->{mkits} = "$FindBin::Bin/../var/init/var/mkits/";
 local $config->{smtp} = {host => 'smtp.example.invalid'};
-my (@emailed_tokens, @emailed_html);
+my (@emailed_tokens, @emailed_html, @emailed_text);
 {
     no warnings qw(redefine once);
     *Email::Sender::Simple::send = sub {
@@ -29,6 +29,7 @@ my (@emailed_tokens, @emailed_html);
         my ($text, $html) = map { $_->body_str } $mail->subparts;
         push @emailed_tokens, $text =~ /[?]token=([^&\s"]+)/;
         push @emailed_html, $html;
+        push @emailed_text, $text;
         return 1;
     };
 }
@@ -52,6 +53,8 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     is_deeply sent_to_confirm($challenge->header('Location')), {sent => 1, redirect => '/account'}, 'confirm page knows an email was sent and where to return';
     $as->($first, GET 'http://localhost/account');
     is scalar(@emailed_tokens), 2, 'each unconfirmed visit emails a confirmation link';
+    like $emailed_html[0], qr{href="https://[^"/]*/account/verify/secondary/auth\?token=}, 'the email button links over HTTPS';
+    like $emailed_text[0], qr{^https://\S*/account/verify/secondary/auth\?token=}m, 'the plain-text email links over HTTPS';
 
     my $waiting = $as->($first, GET $challenge->header('Location'));
     is $waiting->code, 428, 'confirm page reports that confirmation is required';
@@ -97,7 +100,7 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     is_deeply sent_to_confirm($kept->header('Location')), {sent => 1, redirect => $destination}, 'the confirm page keeps the whole requested page';
     my ($href) = $emailed_html[-1] =~ /href="([^"]*verify\/secondary\/auth[^"]*)"/;
     my $returned = $as->($second, GET $href);
-    is $returned->header('Location'), 'http://localhost'.$destination, 'the email link returns to the whole requested page, quotes and all';
+    is $returned->header('Location'), 'https://localhost'.$destination, 'the email link returns to the whole requested page, quotes and all';
 
     my $stale = $as->($user->start_session({ip_address => '127.0.0.1'}), GET 'http://localhost/account/verify/secondary/auth?sent=1&token=stale&redirect=/account');
     unlike $stale->content, qr/We sent a confirmation email|Check your inbox/, 'a failed link never claims an email was sent';
