@@ -499,7 +499,7 @@ get '/account/facebook/deletion' => sub {
 
 get '/account/facebook' => sub {
     my $postback = facebook_postback();
-    if (lc request->host ne $postback->authority) {
+    if (request->base->authority ne $postback->authority) {
         my $start = $postback->clone;
         $start->path($start->path =~ s{/postback\z}{}r);
         $start->query(request->env->{QUERY_STRING} || undef);
@@ -526,6 +526,7 @@ get '/account/facebook/postback' => sub {
     ouch 400, 'This Facebook login was not started in this browser, or it expired. Start the Facebook login again.'
         unless defined $state && length $state->value && !ref param('state') && (param('state') // '') eq $state->value;
     set_facebook_state('', '-1d');
+    var facebook_state_expiry => cookies->{facebook_state};
     unless (defined param('code') && !ref param('code') && length param('code')) {
         status 401;
         return display_login({ error_message => 'Facebook login was cancelled or failed. Start the Facebook login again.' });
@@ -592,6 +593,12 @@ get '/account/avatar/:id' => sub {
         $uri = 'https:'.$uri;
     }
     return redirect $uri;
+};
+
+# Dancer's error page is a new response, so it would drop the state expiry and leave the state reusable.
+hook after_error_render => sub {
+    my $response = shift;
+    $response->add_cookie(facebook_state => vars->{facebook_state_expiry}) if $response && vars->{facebook_state_expiry};
 };
 
 sub facebook_postback {

@@ -109,6 +109,8 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         ok $state, 'Facebook login sends an OAuth state';
         like $start->header('Set-Cookie') // '', qr{\Afacebook_state=\Q$state\E; path=/account/facebook/postback; expires=[^;]+; SameSite=Lax; HttpOnly\z},
             'the OAuth state is kept in a short-lived HttpOnly SameSite cookie for the postback only';
+        like $request->(GET 'https://localhost/account/facebook')->header('Set-Cookie') // '', qr/\Afacebook_state=\w+; [^\n]*; Secure;/,
+            'the OAuth state cookie is Secure over HTTPS';
         my $site = 'session_id='.$user->start_session({sso => 0})->id;
         for my $forged (
             ['missing cookie', '&state='.$state, $site],
@@ -125,6 +127,18 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         like $cancelled->content, qr/Facebook login was cancelled/, 'a cancelled Facebook dialog says to start again';
         like $cancelled->header('Set-Cookie') // '', qr/facebook_state=;/, 'a cancelled Facebook dialog expires the OAuth state';
         is $oauth_requests, 0, 'forged and cancelled callbacks are refused before external OAuth requests';
+        for my $failure (
+            ['a failed code exchange', sub { die "Facebook is down\n" }, sub { {id => '123456789'} }],
+            ['a Facebook account without an id', sub { {access_token => 'test-oauth-token'} }, sub { {} }],
+        ) {
+            my ($name, $exchange, $fetch) = @$failure;
+            local *Facebook::OpenGraph::get_user_token_by_code = $exchange;
+            local *Facebook::OpenGraph::fetch = $fetch;
+            my $failed = $request->(GET "http://localhost/account/facebook/postback?code=test-code&state=$state", Cookie => "$site; facebook_state=$state");
+            like $failed->header('Set-Cookie') // '', qr/facebook_state=;/, "$name still expires the OAuth state";
+        }
+        like $request->(GET 'http://localhost/account/facebook', Host => 'localhost:80')->header('Location') // '', qr{\Ahttps://www\.facebook\.com/},
+            'a request naming the default port is on the postback host';
         my $other_host = $request->(GET 'http://127.0.0.1/account/facebook?redirect_after=/account');
         is $other_host->header('Location'), 'http://localhost/account/facebook?redirect_after=/account',
             'Facebook login moves to the postback host first, so the browser sends the state cookie back';
