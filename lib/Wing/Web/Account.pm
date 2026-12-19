@@ -536,9 +536,8 @@ get '/account/facebook/postback' => sub {
     $fb->set_access_token($token_ref->{access_token});
     my $fbuser = $fb->fetch('me');
 
-    unless (exists $fbuser->{id}) {
-        ouch 401, 'Could not authenticate your Facebook account.';
-    }
+    ouch 401, 'Could not authenticate your Facebook account.'
+        unless !ref $fbuser->{id} && ($fbuser->{id} // '') =~ m/\A[0-9]+\z/;
 
     my $users = site_db()->resultset('User');
     my $holders = $users->search({facebook_uid => $fbuser->{id}});
@@ -564,13 +563,13 @@ get '/account/facebook/postback' => sub {
         status 443;
         return display_login({ error_message => 'An account here already uses your Facebook email. Log in with your password, or set one at /account/reset-password if you have none, then connect Facebook at /account/facebook.' });
     }
-    return template 'account/finish_facebook', add_captcha_to_vars({ facebook => $fbuser })
-        unless defined $email && length $email <= $users->result_source->column_info('username')->{size} && !$users->search({username => $email})->count;
+    return template 'account/finish_facebook', add_captcha_to_vars({ facebook => $fbuser }) unless defined $email && length $email;
     $user = $users->new({});
     $user->facebook_uid($fbuser->{id});
     $user->real_name($fbuser->{name});
     $user->email($email);
-    $user->username($email);
+    $user->username(length $email <= $users->result_source->column_info('username')->{size} && !$users->search({username => $email})->count
+        ? $email : 'facebook-'.$fbuser->{id});
     $user->insert;
     return login($user);
 };
