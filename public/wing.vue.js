@@ -43,7 +43,7 @@ axios.interceptors.response.use(
       _.isObject(error.response.headers) &&
       error.response.headers["content-type"] ===
         "application/json; charset=utf-8" &&
-      "error" in error.response.data
+      _.has(error.response.data, "error")
     ) {
       if (error.response.data.error.code == 401) {
         var message = [
@@ -156,6 +156,35 @@ const _wing = {
       );
       wing.warn(list[warning].message);
     }
+  },
+
+  request_error_result(error, field) {
+    if (error.response) {
+      const data = error.response.data;
+      if (_.has(data, field)) {
+        return data[field];
+      }
+      if (_.has(data, "error")) {
+        return data.error;
+      }
+      return {
+        code: error.response.status,
+        message:
+          "The server could not complete the request (HTTP " +
+          error.response.status +
+          "). Try again later.",
+        data: null,
+      };
+    }
+    if (error.request) {
+      return {
+        code: 0,
+        message:
+          "Could not reach the server. Check your connection and try again.",
+        data: null,
+      };
+    }
+    throw error;
   },
 };
 
@@ -416,15 +445,15 @@ const wing = {
         })
         .catch(function (error) {
           //console.dir(error);
-          const data = error.response.data;
+          const result = _wing.request_error_result(error, "result");
           if (
             typeof options !== "undefined" &&
             typeof options.on_error !== "undefined"
           ) {
-            options.on_error(data.result);
+            options.on_error(result);
           }
           if (typeof behavior.on_error !== "undefined") {
-            behavior.on_error(data.result);
+            behavior.on_error(result);
           }
           return self;
         });
@@ -471,15 +500,15 @@ const wing = {
         })
         .catch(function (error) {
           console.dir(error);
-          const data = error.response.data;
+          const result = _wing.request_error_result(error, "result");
           if (
             typeof options !== "undefined" &&
             typeof options.on_error !== "undefined"
           ) {
-            options.on_error(data.result);
+            options.on_error(result);
           }
           if (typeof behavior.on_error !== "undefined") {
-            behavior.on_error(data.result);
+            behavior.on_error(result);
           }
         });
       return promise;
@@ -535,15 +564,15 @@ const wing = {
         .catch(function (error) {
           console.error("Problem with CALL: " + uri);
           console.dir(error);
-          const data = error.response.data;
+          const result = _wing.request_error_result(error, "result");
           if (
             typeof options !== "undefined" &&
             typeof options.on_error !== "undefined"
           ) {
-            options.on_error(data.result);
+            options.on_error(result);
           }
           if (typeof behavior.on_error !== "undefined") {
-            behavior.on_error(data.result);
+            behavior.on_error(result);
           }
         });
       return promise;
@@ -582,15 +611,15 @@ const wing = {
         })
         .catch(function (error) {
           console.error(error);
-          const data = error.response.data;
+          const result = _wing.request_error_result(error, "result");
           if (
             typeof options !== "undefined" &&
             typeof options.on_error !== "undefined"
           ) {
-            options.on_error(data.result);
+            options.on_error(result);
           }
           if (typeof behavior.on_error !== "undefined") {
-            behavior.on_error(data.result);
+            behavior.on_error(result);
           }
         });
       return promise;
@@ -652,15 +681,15 @@ const wing = {
           })
           .catch(function (error) {
             console.dir(error);
-            const data = error.response.data;
+            const result = _wing.request_error_result(error, "error");
             if (
               typeof options !== "undefined" &&
               typeof options.on_error !== "undefined"
             ) {
-              options.on_error(data.error);
+              options.on_error(result);
             }
             if (typeof behavior.on_error !== "undefined") {
-              behavior.on_error(data.error);
+              behavior.on_error(result);
             }
           });
         return promise;
@@ -895,15 +924,15 @@ const wing = {
         })
         .catch(function (error) {
           console.error(error);
-          const data = error.response.data;
+          const result = _wing.request_error_result(error, "result");
           if (
             typeof options !== "undefined" &&
             typeof options.on_error !== "undefined"
           ) {
-            options.on_error(data.result);
+            options.on_error(result);
           }
           if (typeof behavior.on_error !== "undefined") {
-            behavior.on_error(data.result);
+            behavior.on_error(result);
           }
         });
       return promise;
@@ -938,12 +967,12 @@ const wing = {
         })
         .catch(function (error) {
           console.error(error);
-          const data = error.response.data;
+          const result = _wing.request_error_result(error, "result");
           if (
             typeof options !== "undefined" &&
             typeof options.on_error !== "undefined"
           ) {
-            options.on_error(data.result);
+            options.on_error(result);
           }
         });
       return promise;
