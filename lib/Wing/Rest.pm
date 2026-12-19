@@ -214,6 +214,7 @@ register generate_relationship => sub {
             }
         }
         my $data = $object->$relationship_name();
+        ouch 404, $db_class_name.' '.$object->id.' has no '.$relationship_name.' set.' unless defined $data;
         if (exists $options{queryable} || exists $options{fulltextquery} || exists $options{trigramquery}) {
             my @query;
             my $prefetch = param('_include_related_objects');
