@@ -89,6 +89,7 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     }
     is $request->(GET 'http://localhost/sso?api_key_id='.$key->id.'&postback_uri=native&permission=edit_my_account')->code,
         200, 'anonymous application authorization displays login';
+    is $request->(GET 'http://localhost/account/facebook')->code, 404, 'Facebook login is unavailable until its postback is configured';
     {
         local Wing->config->config->{facebook} = {app_id => 'test-app', secret => 'test-secret', postback => 'http://localhost/account/facebook/postback'};
         # Facebook is the external boundary; sessions, routing and account changes remain real.
@@ -117,7 +118,18 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
             is $request->(GET 'http://localhost/account/facebook/postback?code=test-code'.$query, Cookie => $cookie)->code,
                 400, "Facebook callback with $name is refused";
         }
-        is $oauth_requests, 0, 'forged callbacks are refused before external OAuth requests';
+        is $request->(GET "http://localhost/account/facebook/postback?error=access_denied&state=$state", Cookie => "$site; facebook_state=$state")->code,
+            401, 'a cancelled Facebook dialog is refused with a message';
+        is $oauth_requests, 0, 'forged and cancelled callbacks are refused before external OAuth requests';
+        my $other_host = $request->(GET 'http://127.0.0.1/account/facebook?redirect_after=/account');
+        is $other_host->header('Location'), 'http://localhost/account/facebook?redirect_after=/account',
+            'Facebook login moves to the postback host first, so the browser sends the state cookie back';
+        unlike $other_host->header('Set-Cookie') // '', qr/facebook_state=/, 'no OAuth state is kept for another host';
+        {
+            local Wing->config->config->{facebook}{postback} = 'http://localhost/app/account/facebook/postback';
+            like $request->(GET 'http://localhost/account/facebook')->header('Set-Cookie') // '', qr{path=/app/account/facebook/postback;},
+                'the OAuth state cookie follows the configured postback path';
+        }
         my $site_callback = $request->(GET 'http://localhost/account/facebook/postback?code=test-code&state='.$state,
             Cookie => "$site; facebook_state=$state");
         is $site_callback->code, 302, 'site session can link a Facebook account';
