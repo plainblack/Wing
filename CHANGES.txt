@@ -5,7 +5,10 @@ with respect to new features and compatibility changes.
 ==========================================================
 
 2026-12-19
- * YouTube embeds from Wing::ContentFilter (and web filtered fields) load from www.youtube-nocookie.com, YouTube's privacy-enhanced mode, which limits tracking and personalization before playback. Apps with a Content-Security-Policy must allow www.youtube-nocookie.com in frame-src/child-src. Stored <field>_html keeps the old www.youtube.com embed until that field is saved again (#132).
+ * YouTube embeds from Wing::ContentFilter (and web filtered fields) load from www.youtube-nocookie.com, YouTube's privacy-enhanced mode, which limits tracking and personalization before playback. Apps with a Content-Security-Policy must allow www.youtube-nocookie.com in frame-src/child-src. Stored <field>_html keeps the old www.youtube.com embed until that field is saved again (#132). Use something like this to upgrade your database:
+
+    update posts set body_html=replace(body_html, 'src="https://www.youtube.com/embed/', 'src="https://www.youtube-nocookie.com/embed/');
+
  * GET /api/<type>/<id>/<parent> returns a 404 saying the parent is not set, instead of a 500 (#129).
  * Always call on_error in wing.object (fetch, create, call, update, delete) and wing.object_list (call, fetch_options) with an error result. A request with no response (network failure or aborted request) passes {code: 0, message, data: null} instead of throwing a TypeError. A Wing error response now passes its {code, message, data} error instead of undefined; a response with a result still passes that result, and any other failed response passes {code: <HTTP status>, message, data: null} (#127).
 
