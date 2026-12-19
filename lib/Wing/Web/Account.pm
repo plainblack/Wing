@@ -9,6 +9,7 @@ use Wing::SSO;
 use Wing::Client;
 use Facebook::OpenGraph;
 use Crypt::PRNG ();
+use URI;
 use Wing::Captcha;
 use Wing::Password;
 use Wingman;
@@ -497,13 +498,22 @@ get '/account/facebook/deletion' => sub {
 };
 
 get '/account/facebook' => sub {
+    my $postback = facebook_postback();
+    if (request->base->scheme ne $postback->scheme || request->base->authority ne $postback->authority) {
+        my $start = $postback->clone;
+        $start->path($start->path =~ s{/postback\z}{}r);
+        $start->query(request->env->{QUERY_STRING} || undef);
+        return redirect $start->as_string;
+    }
     my $redirect_after = Wing::Dancer::local_redirect_path(params->{redirect_after}, '');
     if ($redirect_after) {
         set_cookie redirect_after  => $redirect_after;
     }
-    my $fb = facebook();
-    redirect $fb->auth_uri(+{
+    my $state = Crypt::PRNG::random_string(36);
+    set_facebook_state($state, '+1h');
+    redirect facebook()->auth_uri(+{
         scope    => [qw/email/],
+        state    => $state,
     });
     return;
 };
@@ -511,6 +521,16 @@ get '/account/facebook' => sub {
 get '/account/facebook/postback' => sub {
     my $session = refuse_sso(get_session());
     my $user = defined $session ? $session->user : undef;
+    facebook_postback();
+    my $state = cookies->{facebook_state};
+    ouch 400, 'This Facebook login was not started in this browser, or it expired. Start the Facebook login again.'
+        unless defined $state && length $state->value && !ref param('state') && (param('state') // '') eq $state->value;
+    set_facebook_state('', '-1d');
+    var facebook_state_expiry => cookies->{facebook_state};
+    unless (defined param('code') && !ref param('code') && length param('code')) {
+        status 401;
+        return display_login({ error_message => 'Facebook login was cancelled or failed. Start the Facebook login again.' });
+    }
     my $fb = facebook();
     my $token_ref = $fb->get_user_token_by_code(param('code'));
     $fb->set_access_token($token_ref->{access_token});
@@ -574,6 +594,27 @@ get '/account/avatar/:id' => sub {
     }
     return redirect $uri;
 };
+
+# Dancer's error page is a new response, so it would drop the state expiry and leave the state reusable.
+hook after_error_render => sub {
+    my $response = shift;
+    $response->add_cookie(facebook_state => vars->{facebook_state_expiry}) if $response && vars->{facebook_state_expiry};
+};
+
+sub facebook_postback {
+    my $config = Wing->config->get('facebook') // {};
+    my $postback = URI->new($config->{postback})->canonical;
+    ouch 404, 'Facebook login is not available on this site.'
+        unless $config->{app_id} && $config->{secret} && ($postback->scheme // '') =~ m/\Ahttps?\z/ && $postback->authority;
+    return $postback;
+}
+
+sub set_facebook_state {
+    my ($state, $expires) = @_;
+    my $postback = facebook_postback();
+    set_cookie facebook_state => $state, expires => $expires, http_only => 1, same_site => 'Lax',
+        secure => $postback->scheme eq 'https', path => $postback->path;
+}
 
 sub facebook {
     my $fb_config = Wing->config->get('facebook');
