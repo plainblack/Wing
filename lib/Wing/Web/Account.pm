@@ -499,7 +499,7 @@ get '/account/facebook/deletion' => sub {
 
 get '/account/facebook' => sub {
     my $postback = facebook_postback();
-    if (request->base->authority ne $postback->authority) {
+    if (request->base->scheme ne $postback->scheme || request->base->authority ne $postback->authority) {
         my $start = $postback->clone;
         $start->path($start->path =~ s{/postback\z}{}r);
         $start->query(request->env->{QUERY_STRING} || undef);
@@ -602,15 +602,18 @@ hook after_error_render => sub {
 };
 
 sub facebook_postback {
-    my $postback = URI->new(Wing->config->get('facebook/postback'))->canonical;
-    ouch 404, 'Facebook login is not available on this site.' unless $postback->authority;
+    my $config = Wing->config->get('facebook') // {};
+    my $postback = URI->new($config->{postback})->canonical;
+    ouch 404, 'Facebook login is not available on this site.'
+        unless $config->{app_id} && $config->{secret} && ($postback->scheme // '') =~ m/\Ahttps?\z/ && $postback->authority;
     return $postback;
 }
 
 sub set_facebook_state {
     my ($state, $expires) = @_;
-    set_cookie facebook_state => $state, expires => $expires, http_only => 1, same_site => 'Lax', secure => request->secure,
-        path => facebook_postback()->path;
+    my $postback = facebook_postback();
+    set_cookie facebook_state => $state, expires => $expires, http_only => 1, same_site => 'Lax',
+        secure => $postback->scheme eq 'https', path => $postback->path;
 }
 
 sub facebook {

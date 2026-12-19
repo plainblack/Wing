@@ -117,7 +117,7 @@ test_psgi $app, sub {
     # GET /account/facebook only sets redirect_after cookie when safe local path
     {
         no warnings 'redefine';
-        local Wing->config->config->{facebook} = {postback => 'http://localhost/account/facebook/postback'};
+        local Wing->config->config->{facebook} = {app_id => 'redirect-app', secret => 'redirect-secret', postback => 'http://localhost/account/facebook/postback'};
         local *Wing::Web::Account::facebook = sub {
             return bless {}, 'TestFakeFacebook';
         };

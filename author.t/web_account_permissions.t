@@ -109,8 +109,17 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         ok $state, 'Facebook login sends an OAuth state';
         like $start->header('Set-Cookie') // '', qr{\Afacebook_state=\Q$state\E; path=/account/facebook/postback; expires=[^;]+; SameSite=Lax; HttpOnly\z},
             'the OAuth state is kept in a short-lived HttpOnly SameSite cookie for the postback only';
-        like $request->(GET 'https://localhost/account/facebook')->header('Set-Cookie') // '', qr/\Afacebook_state=\w+; [^\n]*; Secure;/,
-            'the OAuth state cookie is Secure over HTTPS';
+        {
+            local Wing->config->config->{facebook}{postback} = 'https://localhost/account/facebook/postback';
+            is $request->(GET 'http://localhost/account/facebook')->header('Location'), 'https://localhost/account/facebook',
+                'Facebook login moves to the HTTPS postback scheme first';
+            like $request->(GET 'https://localhost/account/facebook')->header('Set-Cookie') // '', qr/\Afacebook_state=\w+; [^\n]*; Secure;/,
+                'the OAuth state cookie is Secure for an HTTPS postback';
+        }
+        {
+            local Wing->config->config->{facebook}{secret};
+            is $request->(GET 'http://localhost/account/facebook')->code, 404, 'Facebook login is unavailable without its app secret';
+        }
         my $site = 'session_id='.$user->start_session({sso => 0})->id;
         for my $forged (
             ['missing cookie', '&state='.$state, $site],
