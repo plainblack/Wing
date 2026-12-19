@@ -5,7 +5,7 @@ with respect to new features and compatibility changes.
 ==========================================================
 
 2026-12-19
- * Call wing.object and wing.object_list on_error callbacks when a request gets no response (network failure or aborted request), passing {code: 0, message, data: null} instead of throwing a TypeError; HTTP errors pass the same values as before (#127).
+ * Always call on_error in wing.object (fetch, create, call, update, delete) and wing.object_list (call, fetch_options) with an error result. A request with no response (network failure or aborted request) passes {code: 0, message, data: null} instead of throwing a TypeError. A Wing error response now passes its {code, message, data} error instead of undefined; a response with a result still passes that result, and any other failed response passes {code: <HTTP status>, message, data: null} (#127).
 
 2026-12-18
  * Make email confirmation (secondary auth) clear and reliable: each confirmation email carries its own 30-minute link, so a later email no longer breaks an earlier one (an email change still voids them all); a confirm link opened in an already confirmed session carries on instead of failing; the confirm page shows the signed-in user, says whether the link was used or expired, and can send a new email (new issue_secondary_auth_token method, secondary_auth_challenge and secondary_auth_page keywords, and POST /account/verify/secondary/auth); the email link escapes its return path; form posts resume from a page the link can open; and wing_init_app.pl installs the new view. Browser 450 secondary_authentication errors now offer a button that sends the confirmation email and says what to do next, instead of reading like a sign-in problem (plainblack/TGC#5125).

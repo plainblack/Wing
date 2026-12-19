@@ -43,7 +43,7 @@ axios.interceptors.response.use(
       _.isObject(error.response.headers) &&
       error.response.headers["content-type"] ===
         "application/json; charset=utf-8" &&
-      "error" in error.response.data
+      _.has(error.response.data, "error")
     ) {
       if (error.response.data.error.code == 401) {
         var message = [
@@ -160,7 +160,21 @@ const _wing = {
 
   request_error_result(error, field) {
     if (error.response) {
-      return error.response.data[field];
+      const data = error.response.data;
+      if (_.has(data, field)) {
+        return data[field];
+      }
+      if (_.has(data, "error")) {
+        return data.error;
+      }
+      return {
+        code: error.response.status,
+        message:
+          "The server could not complete the request (HTTP " +
+          error.response.status +
+          "). Try again later.",
+        data: null,
+      };
     }
     if (error.request) {
       return {

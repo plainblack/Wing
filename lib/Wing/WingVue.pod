@@ -520,7 +520,7 @@ A function to call when the object is initially fetched. It is passed the object
 
 =item on_error
 
-A function to call if anything errors with talking to Wing about the object. It is passed whatever it gets back from Wing. If the request gets no response, such as a network failure, it is passed C<{code: 0, message: "Could not reach the server. Check your connection and try again.", data: null}>.
+A function to call if anything errors with talking to Wing about the object. It is passed the result Wing sends back, or else Wing's error C<{code, message, data}>. If the request gets no response, such as a network failure, it is passed C<{code: 0, message: "Could not reach the server. Check your connection and try again.", data: null}>; any other failed response passes C<{code: E<lt>HTTP statusE<gt>, message, data: null}>.
 
 =item on_create
 
