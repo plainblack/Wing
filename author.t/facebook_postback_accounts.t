@@ -92,7 +92,13 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         ok $created, "a new Facebook user whose email $email cannot be a username gets a linked account";
         is session_user_id($signup), $created && $created->id, "a new Facebook user whose email $email cannot be a username is logged in";
         is session_user_id($callback->({id => '7007', email => $email})), $created && $created->id, "the Facebook account made for $email logs in again";
+        unlike $created && $created->username, qr/7007/, "the username made for $email does not reveal the Facebook id";
         $created->delete if $created;
+    }
+
+    for my $email ({}, ['fb-local@example.invalid'], '') {
+        is $callback->({id => '8008', email => $email})->code, 200, 'a Facebook answer without a usable email gets the finish-signup form';
+        is $users->search({facebook_uid => '8008'})->count, 0, 'no account is made from a Facebook answer without a usable email';
     }
 
     for my $id (undef, '', 'not-a-number', ['1001']) {

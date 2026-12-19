@@ -559,17 +559,19 @@ get '/account/facebook/postback' => sub {
         return login($user);
     }
     my $email = $fbuser->{email};
-    if (defined $email && $users->search({email => $email})->count) {
+    return template 'account/finish_facebook', add_captcha_to_vars({ facebook => $fbuser }) unless defined $email && !ref $email && length $email;
+    if ($users->search({email => $email})->count) {
         status 443;
         return display_login({ error_message => 'An account here already uses your Facebook email. Log in with your password, or set one at /account/reset-password if you have none, then connect Facebook at /account/facebook.' });
     }
-    return template 'account/finish_facebook', add_captcha_to_vars({ facebook => $fbuser }) unless defined $email && length $email;
+    my $username = $email;
+    $username = 'facebook-'.Crypt::PRNG::random_string(16)
+        while length $username > $users->result_source->column_info('username')->{size} || $users->search({username => $username})->count;
     $user = $users->new({});
     $user->facebook_uid($fbuser->{id});
     $user->real_name($fbuser->{name});
     $user->email($email);
-    $user->username(length $email <= $users->result_source->column_info('username')->{size} && !$users->search({username => $email})->count
-        ? $email : 'facebook-'.$fbuser->{id});
+    $user->username($username);
     $user->insert;
     return login($user);
 };
