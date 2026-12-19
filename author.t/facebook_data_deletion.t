@@ -44,6 +44,10 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     is $forged->code, 400, 'a signed_request not signed with the app secret is refused';
     is_deeply linked($target), ['1001', 'target-token'], 'a forged request leaves the account linked';
 
+    my $listed = $request->(POST 'http://localhost/account/facebook/delete', [signed_request => signed_request(['1001', '2002'], 'deletion-secret')]);
+    is $listed->code, 400, 'a signed user_id that is not a single Facebook id is refused';
+    is_deeply [linked($target), linked($bystander)], [['1001', 'target-token'], ['2002', 'bystander-token']], 'a list of ids unlinks no account';
+
     my $garbled = $request->(POST 'http://localhost/account/facebook/delete', [signed_request => 'not-a-signed-request']);
     is $garbled->code, 400, 'a malformed signed_request is refused';
 
