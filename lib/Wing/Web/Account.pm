@@ -540,38 +540,40 @@ get '/account/facebook/postback' => sub {
         ouch 401, 'Could not authenticate your Facebook account.';
     }
 
+    my $users = site_db()->resultset('User');
     if (defined $user) {
-        if ($user->permanently_deactivated) {
-            ouch 442, 'Account permanently deactivated';
-        }
+        ouch 442, 'Account permanently deactivated' if $user->permanently_deactivated;
+        ouch 443, 'That Facebook account is already linked to another account here. Log in to that account to use it.'
+            if $users->search({facebook_uid => $fbuser->{id}, id => {'!=' => $user->id}})->count;
         $user->facebook_uid($fbuser->{id});
         $user->update;
+        return login($user);
     }
 
-    my $users = site_db()->resultset('User');
-    $user = $users->search({facebook_uid => $fbuser->{id} }, { rows => 1 })->single;
-    if (exists $fbuser->{email}) {
-        if (defined $user) {
+    # facebook_uid is not unique in the schema, so an id held by several accounts cannot say which one to log in to.
+    my @linked = $users->search({facebook_uid => $fbuser->{id}})->all;
+    ouch 443, 'That Facebook account is linked to more than one account here. Log in with your password instead.' if @linked > 1;
+    $user = $linked[0];
+    if (defined $user) {
+        ouch 442, 'Account permanently deactivated' if $user->permanently_deactivated;
+        if (exists $fbuser->{email}) {
             $user->email($fbuser->{email}); # update their email in case it's changed
             $user->update;
         }
-        else {
-            $user = $users->search({email => $fbuser->{email} }, { rows => 1 })->single;
-            if (defined $user) { # an account with that email already exists, let's link it to facebook
-                $user->facebook_uid($fbuser->{id});
-                $user->update;
-            }
-            else { # create a new account
-                $user = $users->new({});
-                $user->facebook_uid($fbuser->{id});
-                $user->real_name($fbuser->{name});
-                $user->email($fbuser->{email});
-                $user->username($fbuser->{email});
-                $user->insert;
-            }
-        }
     }
-    elsif (! defined $user) {
+    elsif (exists $fbuser->{email}) {
+        if ($users->search({email => $fbuser->{email}})->count) {
+            status 443;
+            return display_login({ error_message => 'An account here already uses your Facebook email. Please log in with your password, then connect Facebook from your account page at /account.' });
+        }
+        $user = $users->new({});
+        $user->facebook_uid($fbuser->{id});
+        $user->real_name($fbuser->{name});
+        $user->email($fbuser->{email});
+        $user->username($fbuser->{email});
+        $user->insert;
+    }
+    else {
         return template 'account/finish_facebook', add_captcha_to_vars({ facebook => $fbuser  });
     }
     return login($user);
