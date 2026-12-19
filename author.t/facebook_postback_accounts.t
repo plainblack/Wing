@@ -87,12 +87,12 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     is fresh($holder)->email, 'fb-holder@example.invalid', 'Facebook login keeps the user\'s own email';
 
     for my $email ('fb-new@example.invalid', 'a-facebook-email-longer-than-thirty@example.invalid') {
-        my $signup = $callback->({id => '7007', email => $email});
-        my $created = $users->search({facebook_uid => '7007'})->single;
+        my $signup = $callback->({id => '70070070070070070', email => $email});
+        my $created = $users->search({facebook_uid => '70070070070070070'})->single;
         ok $created, "a new Facebook user whose email $email cannot be a username gets a linked account";
         is session_user_id($signup), $created && $created->id, "a new Facebook user whose email $email cannot be a username is logged in";
-        is session_user_id($callback->({id => '7007', email => $email})), $created && $created->id, "the Facebook account made for $email logs in again";
-        unlike $created && $created->username, qr/7007/, "the username made for $email does not reveal the Facebook id";
+        is session_user_id($callback->({id => '70070070070070070', email => $email})), $created && $created->id, "the Facebook account made for $email logs in again";
+        unlike $created && $created->username, qr/70070070070070070/, "the username made for $email does not reveal the Facebook id";
         $created->delete if $created;
     }
 
