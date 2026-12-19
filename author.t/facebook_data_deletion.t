@@ -16,7 +16,7 @@ set show_errors => 0;
 set logger => 'null';
 set public => $ENV{WING_HOME}.'/public';
 
-Wing->config->set('facebook', {app_id => 'deletion-app', secret => 'deletion-secret', postback => 'http://localhost/account/facebook/postback'});
+local Wing->config->config->{facebook} = {app_id => 'deletion-app', secret => 'deletion-secret', postback => 'http://localhost/account/facebook/postback'};
 
 sub signed_request {
     my ($user_id, $secret) = @_;
