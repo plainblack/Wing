@@ -247,7 +247,7 @@ sub format_image {
 sub format_youtube {
     my $id = shift;
     return '' unless is_video_id($id);
-    return q{<div class="embed-responsive embed-responsive-16by9"><iframe class="youtube_video embed-responsive-item" src="https://www.youtube.com/embed/}.$id.q{?rel=0" allowfullscreen></iframe></div>};
+    return q{<div class="embed-responsive embed-responsive-16by9"><iframe class="youtube_video embed-responsive-item" src="https://www.youtube-nocookie.com/embed/}.$id.q{?rel=0" allowfullscreen></iframe></div>};
 }
 
 sub format_vimeo {

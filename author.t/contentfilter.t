@@ -95,7 +95,7 @@ is Wing::ContentFilter::format_vimeo('a" onload="x'), '', 'format_vimeo rejects 
 
 my $valid_short_yt = 'https://youtu.be/YKmj6LI5pfs';
 Wing::ContentFilter::find_and_format_uris(\$valid_short_yt, {youtube => 1});
-like $valid_short_yt, qr{<iframe[^>]+src="https://www\.youtube\.com/embed/YKmj6LI5pfs\?rel=0"}, 'valid youtu.be ID embeds';
+like $valid_short_yt, qr{<iframe[^>]+src="https://www\.youtube-nocookie\.com/embed/YKmj6LI5pfs\?rel=0"}, 'valid youtu.be ID embeds';
 
 my $valid_vimeo = 'https://vimeo.com/12345678';
 Wing::ContentFilter::find_and_format_uris(\$valid_vimeo, {vimeo => 1});
@@ -113,7 +113,7 @@ like $qs_img, qr{src="https://cdn\.example\.com/a\.png\?w=100&amp;h=200"}, 'form
 
 my $just_a_url = 'https://www.youtube.com/watch?v=YKmj6LI5pfs';
 Wing::ContentFilter::find_and_format_uris(\$just_a_url, {youtube => 1});
-is $just_a_url, '<div class="embed-responsive embed-responsive-16by9"><iframe class="youtube_video embed-responsive-item" src="https://www.youtube.com/embed/YKmj6LI5pfs?rel=0" allowfullscreen></iframe></div>', 'just a url';
+is $just_a_url, '<div class="embed-responsive embed-responsive-16by9"><iframe class="youtube_video embed-responsive-item" src="https://www.youtube-nocookie.com/embed/YKmj6LI5pfs?rel=0" allowfullscreen></iframe></div>', 'just a url';
 
 my $text = 'This is <b>bold</b> &
 This is <i>italic</i>.';
