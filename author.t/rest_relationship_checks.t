@@ -52,6 +52,11 @@ test_psgi $app, sub {
     my $pub_parent = $request->(GET 'http://localhost/api/employee/'.$employee->id.'/company');
     is $pub_parent->code, 200, 'enforce_view allows anonymous access to public wing_parent';
 
+    my $orphan = Wing->db->resultset('Employee')->create({ name => 'No Company' });
+    my $unset_parent = $request->(GET 'http://localhost/api/employee/'.$orphan->id.'/company');
+    is $unset_parent->code, 200, 'unset wing_parent is not an error';
+    is_deeply decode_json($unset_parent->content), { result => undef }, 'unset wing_parent returns a null result';
+
     # Private child relationship blocked for anonymous & non-viewer, allowed for auditor & admin
     my $priv_child_anon = $request->(GET 'http://localhost/api/employee/'.$employee->id.'/equipment');
     is $priv_child_anon->code, 401, 'enforce_view blocks anonymous access to private wing_child with 401';

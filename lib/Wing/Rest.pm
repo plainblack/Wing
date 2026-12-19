@@ -214,6 +214,11 @@ register generate_relationship => sub {
             }
         }
         my $data = $object->$relationship_name();
+        unless (defined $data) {
+            # Dancer serializes only references, so an unset parent is wrapped here.
+            header 'X-WING-SKIP-RESULT-WRAPPER' => 1;
+            return { result => undef };
+        }
         if (exists $options{queryable} || exists $options{fulltextquery} || exists $options{trigramquery}) {
             my @query;
             my $prefetch = param('_include_related_objects');

@@ -5,6 +5,7 @@ with respect to new features and compatibility changes.
 ==========================================================
 
 2026-12-19
+ * GET /api/<type>/<id>/<parent> returns {"result": null} when the parent is not set, instead of a 500 (#129).
  * Always call on_error in wing.object (fetch, create, call, update, delete) and wing.object_list (call, fetch_options) with an error result. A request with no response (network failure or aborted request) passes {code: 0, message, data: null} instead of throwing a TypeError. A Wing error response now passes its {code, message, data} error instead of undefined; a response with a result still passes that result, and any other failed response passes {code: <HTTP status>, message, data: null} (#127).
 
 2026-12-18
