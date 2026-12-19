@@ -481,8 +481,8 @@ get '/sso/success' => sub {
 post '/account/facebook/delete' => sub {
     my $request = eval { facebook()->parse_signed_request(param('signed_request')) };
     ouch 400, 'Send the data deletion request as a signed_request, signed with this app\'s Facebook secret, whose user_id is a Facebook user id.'
-        unless $request && ($request->{user_id} // '') =~ m/\A[0-9]+\z/;
-    site_db()->resultset('User')->search({facebook_uid => $request->{user_id}})
+        unless $request && !ref $request->{user_id} && ($request->{user_id} // '') =~ m/\A[0-9]+\z/;
+    site_db()->resultset('User')->search({facebook_uid => $request->{user_id}}, {for => 'update'})
         ->update_all({facebook_uid => undef, facebook_token => undef});
     content_type 'application/json';
     return to_json({
