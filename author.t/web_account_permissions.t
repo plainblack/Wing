@@ -101,10 +101,28 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         is $callback->code, 450, 'Facebook account linking refuses SSO credentials';
         unlike $callback->header('Set-Cookie') || '', qr/session_id=/, 'Facebook callback cannot mint a site session from SSO';
         is $oauth_requests, 0, 'SSO callback is refused before external OAuth requests';
-        my $site_callback = $request->(GET 'http://localhost/account/facebook/postback?code=test-code',
-            Cookie => 'session_id='.$user->start_session({sso => 0})->id);
+        my $start = $request->(GET 'http://localhost/account/facebook');
+        my ($state) = ($start->header('Location') // '') =~ m/[?&]state=([^&]+)/;
+        ok $state, 'Facebook login sends an OAuth state';
+        like $start->header('Set-Cookie') // '', qr{\Afacebook_state=\Q$state\E;.*path=/account/facebook/postback;.*HttpOnly}i,
+            'the OAuth state is kept in an HttpOnly cookie for the postback only';
+        my $site = 'session_id='.$user->start_session({sso => 0})->id;
+        for my $forged (
+            ['missing cookie', '&state='.$state, $site],
+            ['missing state', '', "$site; facebook_state=$state"],
+            ['mismatched state', '&state=forged', "$site; facebook_state=$state"],
+            ['repeated state', "&state=$state&state=$state", "$site; facebook_state=$state"],
+        ) {
+            my ($name, $query, $cookie) = @$forged;
+            is $request->(GET 'http://localhost/account/facebook/postback?code=test-code'.$query, Cookie => $cookie)->code,
+                400, "Facebook callback with $name is refused";
+        }
+        is $oauth_requests, 0, 'forged callbacks are refused before external OAuth requests';
+        my $site_callback = $request->(GET 'http://localhost/account/facebook/postback?code=test-code&state='.$state,
+            Cookie => "$site; facebook_state=$state");
         is $site_callback->code, 302, 'site session can link a Facebook account';
         like $site_callback->header('Set-Cookie') || '', qr/session_id=/, 'site Facebook callback retains login';
+        like $site_callback->header('Set-Cookie') || '', qr/facebook_state=;/, 'site Facebook callback expires the OAuth state';
     }
     Wing::Session->add_validator(sub { ($_[0]->auth_source // '') ne 'revoked-by-app' });
     for my $reason (qw(expired password app-rejected)) {

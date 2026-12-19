@@ -501,9 +501,12 @@ get '/account/facebook' => sub {
     if ($redirect_after) {
         set_cookie redirect_after  => $redirect_after;
     }
-    my $fb = facebook();
-    redirect $fb->auth_uri(+{
+    my $state = Crypt::PRNG::random_string(36);
+    set_cookie facebook_state => $state, expires => '+1h', http_only => 1, path => '/account/facebook/postback',
+        same_site => 'Lax', secure => request->secure;
+    redirect facebook()->auth_uri(+{
         scope    => [qw/email/],
+        state    => $state,
     });
     return;
 };
@@ -511,6 +514,11 @@ get '/account/facebook' => sub {
 get '/account/facebook/postback' => sub {
     my $session = refuse_sso(get_session());
     my $user = defined $session ? $session->user : undef;
+    my $state = cookies->{facebook_state};
+    ouch 400, 'This Facebook login was not started in this browser, or it expired. Start the Facebook login again.'
+        unless defined $state && length $state->value && !ref param('state') && (param('state') // '') eq $state->value;
+    set_cookie facebook_state => '', expires => '-1d', http_only => 1, path => '/account/facebook/postback',
+        same_site => 'Lax', secure => request->secure;
     my $fb = facebook();
     my $token_ref = $fb->get_user_token_by_code(param('code'));
     $fb->set_access_token($token_ref->{access_token});
