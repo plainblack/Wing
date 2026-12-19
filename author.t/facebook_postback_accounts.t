@@ -29,6 +29,8 @@ my $holder = $users->create({username => 'fb-holder', email => 'fb-holder@exampl
 my $deactivated = $users->create({username => 'fb-gone', email => 'fb-gone@example.invalid', facebook_uid => '2002', permanently_deactivated => 1});
 my $local = $users->create({username => 'fb-local', email => 'fb-local@example.invalid', admin => 1});
 $users->create({username => 'fb-twin-'.$_, email => 'fb-twin-'.$_.'@example.invalid', facebook_uid => '4004'}) for 1, 2;
+$users->create({username => 'fb-old', email => 'fb-old@example.invalid', facebook_uid => '6006', permanently_deactivated => 1});
+my $squatter = $users->create({username => 'fb-new@example.invalid', email => 'fb-squatter@example.invalid'});
 
 sub fresh { $users->find(shift->id) }
 
@@ -67,13 +69,28 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
 
     my $same_email = $callback->({id => '5005', email => 'fb-local@example.invalid'});
     is $same_email->code, 443, 'Facebook login does not take over a local account with the same email';
-    like $same_email->content, qr{log in with your password.*/account}s, 'the refusal says how to link Facebook';
+    like $same_email->content, qr{set one at /account/reset-password if you have none, then connect Facebook at /account/facebook}, 'the refusal says how to log in and link Facebook';
     is session_user_id($same_email), undef, 'the refusal logs in to no account';
     is fresh($local)->facebook_uid, undef, 'the local account stays unlinked';
 
     my $twins = $callback->({id => '4004', email => 'fb-twin-1@example.invalid'});
     is $twins->code, 443, 'Facebook login is refused when several accounts hold the Facebook id';
     is session_user_id($twins), undef, 'an ambiguous Facebook login logs in to no account';
+
+    my $as_new_owner = 'session_id='.$squatter->start_session({sso => 0})->id;
+    is session_user_id($callback->({id => '6006'}, $as_new_owner)), $squatter->id,
+        'a user can link a Facebook id only a permanently deactivated account holds';
+    is session_user_id($callback->({id => '6006'})), $squatter->id, 'Facebook login skips the deactivated holder';
+
+    is session_user_id($callback->({id => '1001', email => 'fb-local@example.invalid'})), $holder->id,
+        'Facebook login works when the Facebook email belongs to another account';
+    is fresh($holder)->email, 'fb-holder@example.invalid', 'Facebook login keeps the user\'s own email';
+
+    for my $email ('fb-new@example.invalid', 'a-facebook-email-longer-than-thirty@example.invalid') {
+        my $unusable = $callback->({id => '7007', email => $email});
+        is $unusable->code, 200, "a new Facebook user whose email $email cannot be a username finishes signing up on a form";
+        is $users->search({facebook_uid => '7007'})->count, 0, "no account is created for $email before the form";
+    }
 
     my $returning = $callback->({id => '1001', email => 'fb-holder@example.invalid'});
     is session_user_id($returning), $holder->id, 'Facebook login logs in to the account holding the id';
