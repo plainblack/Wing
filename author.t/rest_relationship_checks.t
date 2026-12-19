@@ -54,8 +54,8 @@ test_psgi $app, sub {
 
     my $orphan = Wing->db->resultset('Employee')->create({ name => 'No Company' });
     my $unset_parent = $request->(GET 'http://localhost/api/employee/'.$orphan->id.'/company');
-    is $unset_parent->code, 200, 'unset wing_parent is not an error';
-    is_deeply decode_json($unset_parent->content), { result => undef }, 'unset wing_parent returns a null result';
+    is $unset_parent->code, 404, 'unset wing_parent is a 404, not a 500';
+    is decode_json($unset_parent->content)->{error}{message}, 'Employee '.$orphan->id.' has no company set.', 'unset wing_parent says which parent is missing';
 
     # Private child relationship blocked for anonymous & non-viewer, allowed for auditor & admin
     my $priv_child_anon = $request->(GET 'http://localhost/api/employee/'.$employee->id.'/equipment');
