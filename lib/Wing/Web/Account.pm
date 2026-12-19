@@ -479,15 +479,21 @@ get '/sso/success' => sub {
 };
 
 post '/account/facebook/delete' => sub {
-    my $fbid = param('id');
-    my $user = Wing->db->resultset('User')->search({facebook_uid => $fbid},{rows=>1})->single;
+    my $request = eval { facebook()->parse_signed_request(param('signed_request')) };
+    ouch 400, 'Send the data deletion request as a signed_request signed with this app\'s Facebook secret.'
+        unless $request && defined $request->{user_id};
+    site_db()->resultset('User')->search({facebook_uid => $request->{user_id}})
+        ->update_all({facebook_uid => undef, facebook_token => undef});
     content_type 'application/json';
-    my $out = { confirmation_code => $fbid, url => 'https://'.Wing->config->get('sitename').'/account' };
-    if ($user) {
-        $user->facebook_uid(undef);
-        $user->update;
-    }
-    return to_json($out);    
+    return to_json({
+        confirmation_code => Crypt::PRNG::random_string(24),
+        url               => 'https://'.Wing->config->get('sitename').'/account/facebook/deletion',
+    });
+};
+
+get '/account/facebook/deletion' => sub {
+    content_type 'text/plain';
+    return 'Your Facebook data deletion request is complete. Facebook data deletion requests are completed as soon as they arrive: we removed your Facebook account ID and access token from your account here.';
 };
 
 get '/account/facebook' => sub {
