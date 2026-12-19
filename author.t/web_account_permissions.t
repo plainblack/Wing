@@ -90,6 +90,8 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     is $request->(GET 'http://localhost/sso?api_key_id='.$key->id.'&postback_uri=native&permission=edit_my_account')->code,
         200, 'anonymous application authorization displays login';
     is $request->(GET 'http://localhost/account/facebook')->code, 404, 'Facebook login is unavailable until its postback is configured';
+    is $request->(GET 'http://localhost/account/facebook/postback?code=test-code&state=self', Cookie => 'facebook_state=self')->code,
+        404, 'the Facebook callback is unavailable until its postback is configured';
     {
         local Wing->config->config->{facebook} = {app_id => 'test-app', secret => 'test-secret', postback => 'http://localhost/account/facebook/postback'};
         # Facebook is the external boundary; sessions, routing and account changes remain real.
@@ -105,8 +107,8 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         my $start = $request->(GET 'http://localhost/account/facebook');
         my ($state) = ($start->header('Location') // '') =~ m/[?&]state=([^&]+)/;
         ok $state, 'Facebook login sends an OAuth state';
-        like $start->header('Set-Cookie') // '', qr{\Afacebook_state=\Q$state\E;.*path=/account/facebook/postback;.*HttpOnly}i,
-            'the OAuth state is kept in an HttpOnly cookie for the postback only';
+        like $start->header('Set-Cookie') // '', qr{\Afacebook_state=\Q$state\E; path=/account/facebook/postback; expires=[^;]+; SameSite=Lax; HttpOnly\z},
+            'the OAuth state is kept in a short-lived HttpOnly SameSite cookie for the postback only';
         my $site = 'session_id='.$user->start_session({sso => 0})->id;
         for my $forged (
             ['missing cookie', '&state='.$state, $site],
@@ -118,13 +120,20 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
             is $request->(GET 'http://localhost/account/facebook/postback?code=test-code'.$query, Cookie => $cookie)->code,
                 400, "Facebook callback with $name is refused";
         }
-        is $request->(GET "http://localhost/account/facebook/postback?error=access_denied&state=$state", Cookie => "$site; facebook_state=$state")->code,
-            401, 'a cancelled Facebook dialog is refused with a message';
+        my $cancelled = $request->(GET "http://localhost/account/facebook/postback?error=access_denied&state=$state", Cookie => "$site; facebook_state=$state");
+        is $cancelled->code, 401, 'a cancelled Facebook dialog is refused';
+        like $cancelled->content, qr/Facebook login was cancelled/, 'a cancelled Facebook dialog says to start again';
+        like $cancelled->header('Set-Cookie') // '', qr/facebook_state=;/, 'a cancelled Facebook dialog expires the OAuth state';
         is $oauth_requests, 0, 'forged and cancelled callbacks are refused before external OAuth requests';
         my $other_host = $request->(GET 'http://127.0.0.1/account/facebook?redirect_after=/account');
         is $other_host->header('Location'), 'http://localhost/account/facebook?redirect_after=/account',
             'Facebook login moves to the postback host first, so the browser sends the state cookie back';
         unlike $other_host->header('Set-Cookie') // '', qr/facebook_state=/, 'no OAuth state is kept for another host';
+        {
+            local Wing->config->config->{facebook}{postback} = 'http://LOCALHOST:80/account/facebook/postback';
+            like $request->(GET 'http://localhost/account/facebook')->header('Location') // '', qr{\Ahttps://www\.facebook\.com/},
+                'a postback with an explicit default port or capitals is the same host';
+        }
         {
             local Wing->config->config->{facebook}{postback} = 'http://localhost/app/account/facebook/postback';
             like $request->(GET 'http://localhost/account/facebook')->header('Set-Cookie') // '', qr{path=/app/account/facebook/postback;},

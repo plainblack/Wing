@@ -498,9 +498,8 @@ get '/account/facebook/deletion' => sub {
 };
 
 get '/account/facebook' => sub {
-    my $postback = URI->new(Wing->config->get('facebook/postback'));
-    ouch 404, 'Facebook login is not available on this site.' unless $postback->authority;
-    if (lc request->host ne lc $postback->authority) {
+    my $postback = facebook_postback();
+    if (lc request->host ne $postback->authority) {
         my $start = $postback->clone;
         $start->path($start->path =~ s{/postback\z}{}r);
         $start->query(request->env->{QUERY_STRING} || undef);
@@ -522,12 +521,15 @@ get '/account/facebook' => sub {
 get '/account/facebook/postback' => sub {
     my $session = refuse_sso(get_session());
     my $user = defined $session ? $session->user : undef;
+    facebook_postback();
     my $state = cookies->{facebook_state};
     ouch 400, 'This Facebook login was not started in this browser, or it expired. Start the Facebook login again.'
         unless defined $state && length $state->value && !ref param('state') && (param('state') // '') eq $state->value;
     set_facebook_state('', '-1d');
-    ouch 401, 'Facebook login was cancelled or failed. Start the Facebook login again.'
-        unless defined param('code') && !ref param('code') && length param('code');
+    unless (defined param('code') && !ref param('code') && length param('code')) {
+        status 401;
+        return display_login({ error_message => 'Facebook login was cancelled or failed. Start the Facebook login again.' });
+    }
     my $fb = facebook();
     my $token_ref = $fb->get_user_token_by_code(param('code'));
     $fb->set_access_token($token_ref->{access_token});
@@ -592,10 +594,16 @@ get '/account/avatar/:id' => sub {
     return redirect $uri;
 };
 
+sub facebook_postback {
+    my $postback = URI->new(Wing->config->get('facebook/postback'))->canonical;
+    ouch 404, 'Facebook login is not available on this site.' unless $postback->authority;
+    return $postback;
+}
+
 sub set_facebook_state {
     my ($state, $expires) = @_;
     set_cookie facebook_state => $state, expires => $expires, http_only => 1, same_site => 'Lax', secure => request->secure,
-        path => URI->new(Wing->config->get('facebook/postback'))->path;
+        path => facebook_postback()->path;
 }
 
 sub facebook {
