@@ -120,6 +120,17 @@ is scalar $mech->cookie_jar->cookies_for('http://localhost.localdomain'), 1, 'on
 $local_andy = $local_andy->get_from_storage;
 is $local_andy->email, $andy->email, 'email updated locally';
 
+note "Owner account with an address username and an older malformed email signs in to a tenant";
+my $ellis = Wing->db->resultset('User')->new({username => 'ellis@redding.mx', email => 'ellis@shawshank.jail'});
+$ellis->encrypt_and_set_password('Redding');
+$ellis->insert;
+# Owner accounts may hold an email that is no longer accepted, so this writes one straight to the table.
+Wing->db->resultset('User')->search({id => $ellis->id})->update({email => 'ellis-plain'});
+$mech->cookie_jar(HTTP::CookieJar::LWP->new());
+$mech->post('http://localhost.localdomain/login', { login => 'ellis@redding.mx', password => 'Redding', });
+is $mech->status, 302, 'first tenant sign-in copies an owner account whose email is no longer accepted';
+is $site_db->resultset('User')->search({master_user_id => $ellis->id})->count, 1, 'the tenant copy is created';
+
 note "Tenant user logs into to tenant site";
 $mech->cookie_jar(HTTP::CookieJar::LWP->new());
 $mech->post('http://localhost.localdomain/login', { login => 'heywood', password => 'Dumas', });

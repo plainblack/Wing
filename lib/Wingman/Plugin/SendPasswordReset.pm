@@ -3,7 +3,7 @@ package Wingman::Plugin::SendPasswordReset;
 use Wing::Perl;
 use Wing;
 use Wing::Password;
-use Email::Address::XS;
+use Wing::Util ();
 use Moose;
 with 'Wingman::Role::Plugin';
 
@@ -25,7 +25,7 @@ sub run {
 
     my $user = Wing::Password::find_user_by_login(Wing->db->resultset('User'), $login);
     return delete_job($job) unless defined $user && !$user->permanently_deactivated && !$user->no_email && length $user->email;
-    return delete_job($job) unless Email::Address::XS->parse_bare_address($user->email)->is_valid;
+    return delete_job($job) unless Wing::Util::is_clean_email($user->email);
 
     my $cache = Wing->cache;
     return delete_job($job) unless $cache->take_authentication_slot('password-reset-user:'.$user->id, 1, RESET_COOLDOWN);

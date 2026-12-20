@@ -133,14 +133,21 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         is $login_user_id->($owner->email, 'owner-pass'), $owner->id, 'login with the email reaches the email owner';
         is $login_user_id->($owner->email, 'squatter-pass'), undef, 'login with the email does not reach the account with that username';
     };
-    subtest 'login and reset skip a deactivated email match for an active account with that username' => sub {
+    subtest 'login and reset refuse a deactivated email owner instead of another account with that username' => sub {
         my $active = $with_password->({username => 'reset-live', email => 'reset-live-inbox@example.invalid'}, 'live-pass');
         $legacy_username->($active, 'reset-live@example.invalid');
         my $gone = $users->create({username => 'reset-gone', email => 'reset-gone@example.invalid'});
         $gone->deactivate;
         $users->search({id => $gone->id})->update({email => 'reset-live@example.invalid'});
-        is_deeply $reset_mail_for->('reset-live@example.invalid'), [$active->email], 'the active username owner gets the reset';
-        is $login_user_id->('reset-live@example.invalid', 'live-pass'), $active->id, 'login reaches the active username owner';
+        is_deeply $reset_mail_for->('reset-live@example.invalid'), [], 'no reset mail is sent';
+        is $login_user_id->('reset-live@example.invalid', 'live-pass'), undef, 'login does not reach the account with that username';
+    };
+    subtest 'a login without @ is only a username, even when an older account has it as its email' => sub {
+        my $named = $with_password->({username => 'reset-plain', email => 'reset-plain@example.invalid'}, 'plain-pass');
+        my $older = $users->create({username => 'reset-older', email => 'reset-older@example.invalid'});
+        $users->search({id => $older->id})->update({email => 'RESET-PLAIN'});
+        is_deeply $reset_mail_for->('reset-plain'), [$named->email], 'the username owner gets the reset';
+        is $login_user_id->('reset-plain', 'plain-pass'), $named->id, 'login reaches the username owner';
     };
     subtest 'an active email owner who wants no email gets no reset, and the account with that username gets none either' => sub {
         my $quiet = $users->create({username => 'reset-quiet', email => 'reset-quiet@example.invalid', no_email => 1});

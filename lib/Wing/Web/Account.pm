@@ -9,7 +9,7 @@ use Wing::SSO;
 use Wing::Client;
 use Facebook::OpenGraph;
 use Crypt::PRNG ();
-use Email::Address::XS;
+use Wing::Util ();
 use URI;
 use Wing::Captcha;
 use Wing::Password;
@@ -614,7 +614,7 @@ sub facebook_login {
     }
     my $email = $fbuser->{email};
     unless (defined $email && !ref $email && length $email <= $users->result_source->column_info('email')->{size}
-            && Email::Address::XS->parse_bare_address($email)->is_valid) {
+            && Wing::Util::is_clean_email($email)) {
         # A hidden form field could be forged, so the verified id waits in the cache for POST /account/create.
         return template 'account/finish_facebook', add_captcha_to_vars({ facebook => $fbuser, facebook_signup => start_facebook_signup($fbuser->{id}) });
     }

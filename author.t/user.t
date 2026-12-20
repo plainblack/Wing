@@ -53,25 +53,35 @@ subtest 'a username and an email can each name only one account' => sub {
     my $users = Wing->db->resultset('User');
     my $error_code = sub { my $code = shift; return undef if eval { $code->(); 1 }; my $error = $@; return eval { $error->code } };
     $users->create({username => 'clash-holder', email => 'clash-holder@example.invalid'});
-    is $error_code->(sub { $users->create({username => 'clash-holder@example.invalid', email => 'clash-new@example.invalid'}) }), 442,
-        'a new username cannot be an address other than the account email';
+    is $error_code->(sub { $users->create({username => 'CLASH-HOLDER@example.invalid', email => 'clash-new@example.invalid'}) }), 443,
+        'a new username cannot be another account email, in any letter case';
     my $other = $users->create({username => 'clash-other', email => 'clash-other@example.invalid'});
-    is $error_code->(sub { $other->username('someone@example.invalid'); $other->update }), 442,
-        'a username change cannot be an address other than the account email';
+    is $error_code->(sub { $other->username('clash-holder@example.invalid'); $other->update }), 443,
+        'a username change cannot take another account email';
     $other->discard_changes;
-    is $error_code->(sub { $other->update({username => 'someone@example.invalid'}) }), 442,
-        'a username change passed to update cannot be an address other than the account email';
-    is $error_code->(sub { $users->create({username => 'clash-new', email => 'clash-holder'}) }), 442, 'a new email must be an address';
-    is $error_code->(sub { $other->update({email => 'no-domain@'}) }), 442, 'an email change must be a whole address';
-    my $legacy = $users->create({username => 'clash-legacy', email => 'clash-legacy@example.invalid'});
-    # Older accounts may still have an address as a username, so this writes one straight to the table.
-    $users->search({id => $legacy->id})->update({username => 'legacy-name@example.invalid'});
-    is $error_code->(sub { $users->create({username => 'clash-new', email => 'legacy-name@example.invalid'}) }), 443,
-        'a new email cannot be another account username';
-    is $error_code->(sub { $other->update({email => 'LEGACY-NAME@example.invalid'}) }), 443,
-        'an email change cannot take another account username, in any letter case';
+    is $error_code->(sub { $other->update({username => 'clash-holder@example.invalid'}) }), 443,
+        'a username change passed to update cannot take another account email';
+    is $error_code->(sub { $users->create({username => 'clash-new', email => 'CLASH-OTHER@example.invalid'}) }), 443,
+        'a new email cannot be another account username, in any letter case';
+    $users->create({username => 'handle@clash', email => 'clash-handle@example.invalid'});
+    is $error_code->(sub { $other->update({email => 'handle@clash'}) }), 443, 'an email change cannot take another account username';
     ok $users->create({username => 'clash-self@example.invalid', email => 'clash-self@example.invalid'}),
         'one account may use its own email as its username';
+};
+
+subtest 'an email must be exactly a clean address' => sub {
+    my $users = Wing->db->resultset('User');
+    my $error_code = sub { my $code = shift; return undef if eval { $code->(); 1 }; my $error = $@; return eval { $error->code } };
+    for my $email ('clash-plain', 'no-domain@', ' padded@example.invalid', "newline\@example.invalid\n", 'note@example.invalid (comment)') {
+        is $error_code->(sub { $users->create({username => 'clean-new', email => $email}) }), 442, "a new email of '$email' is refused";
+    }
+    my $legacy = $users->create({username => 'clean-legacy', email => 'clean-legacy@example.invalid'});
+    # Older accounts may hold an email that is no longer accepted, so this writes one straight to the table.
+    $users->search({id => $legacy->id})->update({email => 'legacy-plain'});
+    $legacy->discard_changes;
+    ok eval { $legacy->update({real_name => 'Legacy'}); 1 }, 'an older account can still change fields other than username and email';
+    is $error_code->(sub { $legacy->update({username => 'clean-legacy-renamed'}) }), 442,
+        'changing the username checks the email it will be saved with';
 };
 
 $user->delete;

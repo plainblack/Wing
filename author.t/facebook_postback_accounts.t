@@ -34,9 +34,7 @@ my $deactivated = $users->create({username => 'fb-gone', email => 'fb-gone@examp
 my $local = $users->create({username => 'fb-local', email => 'fb-local@example.invalid', admin => 1});
 $users->create({username => 'fb-twin-'.$_, email => 'fb-twin-'.$_.'@example.invalid', facebook_uid => '4004'}) for 1, 2;
 $users->create({username => 'fb-old', email => 'fb-old@example.invalid', facebook_uid => '6006', permanently_deactivated => 1});
-my $squatter = $users->create({username => 'fb-squatter', email => 'fb-squatter@example.invalid'});
-# Accounts now refuse an address as a username unless it is their own email, so this writes older data straight to the table.
-$users->search({id => $squatter->id})->update({username => 'fb-new@example.invalid'});
+my $squatter = $users->create({username => 'fb-new@example.invalid', email => 'fb-squatter@example.invalid'});
 
 sub fresh { $users->find(shift->id) }
 
@@ -127,7 +125,7 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         $created->delete if $created;
     }
 
-    for my $email ({}, ['fb-local@example.invalid'], '', ' ', 'not an address', ('a' x 250).'@example.invalid') {
+    for my $email ({}, ['fb-local@example.invalid'], '', ' ', 'not an address', ' fb-padded@example.invalid', ('a' x 250).'@example.invalid') {
         is $callback->({id => '8008', email => $email})->code, 200, 'a Facebook answer without a usable email gets the finish-signup form';
         is $users->search({facebook_uid => '8008'})->count, 0, 'no account is made from a Facebook answer without a usable email';
     }

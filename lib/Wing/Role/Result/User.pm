@@ -8,7 +8,7 @@ use Encode ();
 use DateTime;
 use Data::GUID;
 use Ouch;
-use Email::Address::XS;
+use Wing::Util ();
 use Moose::Role;
 use Crypt::PRNG ();
 use URI::Escape ();
@@ -711,29 +711,29 @@ sub generate_password_reset_code {
 
 # Login and password reset look a typed login up in both columns, so the text must name one account.
 sub check_login_columns {
-    my ($self, %changed) = @_;
-    my ($username, $email) = @changed{qw(username email)};
-    if (defined $email && length $email) {
-        ouch(442, "The email $email is not a valid email address. Enter an address like name\@example.com.", 'email')
-            unless Email::Address::XS->parse_bare_address($email)->is_valid;
-        my $others = $self->result_source->resultset->search($self->in_storage ? {id => {'!=' => $self->id}} : {});
-        ouch(443, "The email $email is not available. Choose a different email address.", 'email')
-            if $others->search({username => $email})->count;
-    }
-    my $own_email = exists $changed{email} ? $email : $self->get_column('email');
-    ouch(442, "The username $username cannot contain \@ unless it is your own email address. Choose a username without \@.", 'username')
-        if defined $username && $username =~ /\@/ && lc $username ne lc($own_email // '');
+    my ($self, $username, $email) = @_;
+    my $has_email = defined $email && length $email;
+    # The master site already accepted the email of a tenant copy, so refusing it here would block that user's sign-in.
+    my $synced_copy = $self->can('master_user_id') && $self->master_user_id;
+    ouch(442, "The email $email is not a valid email address. Enter only an address, like name\@example.com.", 'email')
+        if $has_email && !$synced_copy && !Wing::Util::is_clean_email($email);
+    my $others = $self->result_source->resultset->search($self->in_storage ? {id => {'!=' => $self->id}} : {});
+    ouch(443, "The email $email is not available. Choose a different email address.", 'email')
+        if $has_email && $others->search({username => $email})->count;
+    ouch(443, "The username $username is not available. Choose a different username.", 'username')
+        if defined $username && length $username && $others->search({email => $username})->count;
 }
 
 before insert => sub {
     my $self = shift;
-    $self->check_login_columns(map { $_ => $self->get_column($_) } qw(username email));
+    $self->check_login_columns(map { $self->get_column($_) } qw(username email));
 };
 
 before update => sub {
     my ($self, $args) = @_;
     my %changes = ($self->get_dirty_columns, ref $args eq 'HASH' ? %$args : ());
-    $self->check_login_columns(map { exists $changes{$_} ? ($_ => $changes{$_}) : () } qw(username email));
+    return unless exists $changes{username} || exists $changes{email};
+    $self->check_login_columns(map { exists $changes{$_} ? $changes{$_} : $self->get_column($_) } qw(username email));
 };
 
 # Changing a user's email invalidates all sessions' secondary auth and any pending

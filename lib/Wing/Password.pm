@@ -23,9 +23,11 @@ sub bcrypt {
 # Web login and password reset must resolve a typed login to the same account.
 sub find_user_by_login {
     my ($users, $login) = @_;
-    my $by_email = $users->search({email => $login}, {rows => 1})->single;
-    return $by_email if defined $by_email && !$by_email->permanently_deactivated;
-    return $users->search({username => $login}, {rows => 1})->single // $by_email;
+    if ($login =~ /\@/) {
+        my $by_email = $users->search({email => $login}, {rows => 1})->single;
+        return $by_email if defined $by_email;
+    }
+    return $users->search({username => $login}, {rows => 1})->single;
 }
 
 sub verify_login {
