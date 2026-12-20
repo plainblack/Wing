@@ -23,7 +23,8 @@ local Wing->config->config->{smtp} = {host => 'smtp.example.invalid'};
 no warnings qw(redefine once);
 local *Email::Sender::Simple::send = sub { 1 };
 my $facebook_user;
-local *Facebook::OpenGraph::get_user_token_by_code = sub { return {access_token => 'accounts-token'} };
+my $facebook_requests = 0;
+local *Facebook::OpenGraph::get_user_token_by_code = sub { $facebook_requests++; return {access_token => 'accounts-token'} };
 local *Facebook::OpenGraph::fetch = sub { return $facebook_user };
 
 my $users = Wing->db->resultset('User');
@@ -62,7 +63,9 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     my $unverified = 'session_id='.$linker->start_session({sso => 0})->id;
     like $request->(GET 'http://localhost/account/facebook', Cookie => $unverified)->header('Location'),
         qr{/account/verify/secondary/auth\?.*redirect=%2Faccount%2Ffacebook}, 'starting to link Facebook from an unconfirmed session asks for the emailed check first';
+    $facebook_requests = 0;
     my $skipped = $callback->({id => '3003', email => 'fb-other@example.invalid'}, $unverified);
+    is $facebook_requests, 0, 'a Facebook callback for an unconfirmed session asks Facebook nothing';
     like $skipped->header('Location'), qr{/account/verify/secondary/auth\?.*redirect=%2Faccount%2Ffacebook},
         'a Facebook callback for an unconfirmed session asks for the emailed check and returns to the start of linking';
     is fresh($linker)->facebook_uid, undef, 'an unconfirmed session cannot link a Facebook account';
@@ -122,8 +125,8 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         is $users->search({facebook_uid => '8008'})->count, 0, 'no account is made from a Facebook answer without a usable email';
     }
 
-    my $signup_cookie = sub { (($_[0]->header('Set-Cookie') // '') =~ m/(facebook_signup=[^;]+)/)[0] };
-    my $signup_field = sub { ($_[0]->content =~ m/name="facebook_signup" value="([^"]+)"/)[0] };
+    my $signup_cookie = sub { my ($cookie) = ($_[0]->header('Set-Cookie') // '') =~ m/(facebook_signup=[^;]+)/; $cookie };
+    my $signup_field = sub { my ($field) = $_[0]->content =~ m/name="facebook_signup" value="([^"]+)"/; $field };
     my $create = sub {
         my ($cookie, %fields) = @_;
         return $request->(POST 'http://localhost/account/create', Cookie => $cookie // '',
@@ -162,6 +165,8 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     is $plain && $plain->facebook_uid, undef, 'a normal signup is not linked to an abandoned Facebook signup';
     $create->('facebook_signup=other', username => 'fb-forged', email => 'fb-forged@example.invalid', facebook_signup => $signup_field->($abandoned));
     is $users->search({username => 'fb-forged'})->count, 0, 'a Facebook signup posted without its own cookie is refused';
+    $create->($signup_cookie->($abandoned), username => 'fb-resumed', email => 'fb-resumed@example.invalid', facebook_signup => $signup_field->($abandoned));
+    is $users->search({username => 'fb-resumed', facebook_uid => '9229'})->count, 1, 'a Facebook signup posted without its own cookie leaves the real one usable';
     {
         local Wing->config->config->{facebook};
         $create->($signup_cookie->($abandoned), username => 'fb-no-facebook', email => 'fb-no-facebook@example.invalid');
@@ -172,7 +177,8 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     $users->create({username => 'fb-late', email => 'fb-late@example.invalid', facebook_uid => '9119'});
     my $linked_meanwhile = $create->($signup_cookie->($late), username => 'fb-second', email => 'fb-second@example.invalid', facebook_signup => $signup_field->($late));
     is $users->search({username => 'fb-second'})->count, 0, 'finishing signup is refused when another account linked the Facebook id meanwhile';
-    $create->($signup_cookie->($late), username => 'fb-second', email => 'fb-second@example.invalid', facebook_signup => $signup_field->($linked_meanwhile));
+    is $signup_field->($linked_meanwhile), undef, 'the refusal page does not carry the dropped Facebook signup';
+    $create->($signup_cookie->($late), username => 'fb-second', email => 'fb-second@example.invalid');
     is $users->search({username => 'fb-second', facebook_uid => undef})->count, 1, 'after that refusal a normal signup from its page works';
 
     for my $answer (['1001'], 'not a hash') {

@@ -288,12 +288,14 @@ post '/account/create' => sub {
     my $facebook_uid;
     if (defined $signup && length $signup) {
         my $cookie = cookies->{facebook_signup};
-        $facebook_uid = Wing->cache->get('facebook-signup-'.$signup) if defined $cookie && $cookie->value eq $signup;
+        # Without its own cookie the post may come from another site or an old tab, so it must not end the real signup.
+        my $owned = defined $cookie && $cookie->value eq $signup;
+        $facebook_uid = Wing->cache->get('facebook-signup-'.$signup) if $owned;
         my $refusal = !defined $facebook_uid ? 'Your Facebook signup expired or was already used. Start the Facebook login again.'
             : $users->search({facebook_uid => $facebook_uid, permanently_deactivated => 0})->count
                 ? 'That Facebook account is already linked to an account here. Log in with Facebook instead.' : undef;
         if (defined $refusal) {
-            end_facebook_signup($signup);
+            end_facebook_signup($signup) if $owned;
             status 400;
             return display_login({ error_message => $refusal });
         }
