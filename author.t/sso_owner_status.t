@@ -73,7 +73,7 @@ test_psgi $app, sub {
         Content => [login => $visitor->username, password => 'sso-owner-pass', sso_id => $sso->id]);
     is $login_sso->code, 442, 'POST /login with sso_id rejects deactivated API key owner';
 
-    # Test fraudster method support (as in TGC::DB::Result::User)
+    # Apps may give their User class a fraudster method; SSO must refuse an owner it flags
     my $fraud_owner = make_user('sso-owner-fraud');
     my $fraud_key = $fraud_owner->apikeys->create({
         name => 'fraud-app',

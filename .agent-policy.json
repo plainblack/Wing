@@ -1,6 +1,7 @@
 {
   "main": "master",
   "verify": [
+    { "name": "no-app-names", "run": "prove author.t/no_app_names.t" },
     { "name": "related-tests", "run": "perl author.t/run.pl {tests}", "related": true }
   ],
   "tests": ["author.t/*.t"],
