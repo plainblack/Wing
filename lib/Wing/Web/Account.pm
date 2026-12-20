@@ -9,6 +9,7 @@ use Wing::SSO;
 use Wing::Client;
 use Facebook::OpenGraph;
 use Crypt::PRNG ();
+use Email::Address::XS;
 use URI;
 use Wing::Captcha;
 use Wing::Password;
@@ -536,44 +537,45 @@ get '/account/facebook/postback' => sub {
     $fb->set_access_token($token_ref->{access_token});
     my $fbuser = $fb->fetch('me');
 
-    unless (exists $fbuser->{id}) {
-        ouch 401, 'Could not authenticate your Facebook account.';
-    }
-
-    if (defined $user) {
-        if ($user->permanently_deactivated) {
-            ouch 442, 'Account permanently deactivated';
-        }
-        $user->facebook_uid($fbuser->{id});
-        $user->update;
-    }
+    ouch 401, 'Could not authenticate your Facebook account.'
+        unless ref $fbuser eq 'HASH' && !ref $fbuser->{id} && ($fbuser->{id} // '') =~ m/\A[0-9]+\z/;
 
     my $users = site_db()->resultset('User');
-    $user = $users->search({facebook_uid => $fbuser->{id} }, { rows => 1 })->single;
-    if (exists $fbuser->{email}) {
-        if (defined $user) {
-            $user->email($fbuser->{email}); # update their email in case it's changed
-            $user->update;
-        }
-        else {
-            $user = $users->search({email => $fbuser->{email} }, { rows => 1 })->single;
-            if (defined $user) { # an account with that email already exists, let's link it to facebook
-                $user->facebook_uid($fbuser->{id});
-                $user->update;
-            }
-            else { # create a new account
-                $user = $users->new({});
-                $user->facebook_uid($fbuser->{id});
-                $user->real_name($fbuser->{name});
-                $user->email($fbuser->{email});
-                $user->username($fbuser->{email});
-                $user->insert;
-            }
-        }
+    my $holders = $users->search({facebook_uid => $fbuser->{id}});
+    if (defined $user) {
+        ouch 442, 'Account permanently deactivated' if $user->permanently_deactivated;
+        ouch 443, 'That Facebook account is already linked to another account here. Log in to that account to use it.'
+            if $holders->search({id => {'!=' => $user->id}, permanently_deactivated => 0})->count;
+        $user->facebook_uid($fbuser->{id});
+        $user->update;
+        return login($user);
     }
-    elsif (! defined $user) {
-        return template 'account/finish_facebook', add_captcha_to_vars({ facebook => $fbuser  });
+
+    # facebook_uid is not unique in the schema, so an id held by several accounts cannot say which one to log in to.
+    my @active = $holders->search({permanently_deactivated => 0})->all;
+    ouch 443, 'That Facebook account is linked to more than one account here. Log in with your password instead, or set one at /account/reset-password if you have none.' if @active > 1;
+    $user = $active[0] // $holders->first;
+    if (defined $user) {
+        ouch 442, 'Account permanently deactivated' if $user->permanently_deactivated;
+        return login($user);
     }
+    my $email = $fbuser->{email};
+    return template 'account/finish_facebook', add_captcha_to_vars({ facebook => $fbuser })
+        unless defined $email && !ref $email && length $email <= $users->result_source->column_info('email')->{size}
+            && Email::Address::XS->parse_bare_address($email)->is_valid;
+    if ($users->search({email => $email})->count) {
+        status 443;
+        return display_login({ error_message => 'An account here already uses your Facebook email. Log in with your password, or set one at /account/reset-password if you have none, then connect Facebook at /account/facebook.' });
+    }
+    # Usernames are shown publicly, so neither the email nor the Facebook id may appear in one.
+    my $username;
+    do { $username = 'facebook-'.Crypt::PRNG::random_string(16) } while $users->search({username => $username})->count;
+    $user = $users->new({});
+    $user->facebook_uid($fbuser->{id});
+    $user->real_name($fbuser->{name});
+    $user->email($email);
+    $user->username($username);
+    $user->insert;
     return login($user);
 };
 
