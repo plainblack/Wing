@@ -122,29 +122,47 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         is $users->search({facebook_uid => '8008'})->count, 0, 'no account is made from a Facebook answer without a usable email';
     }
 
-    my $finish_signup = sub {
-        my ($signup, %fields) = @_;
-        return $request->(POST 'http://localhost/account/create', Cookie => $signup,
-            Content => [username => 'fb-finished', email => 'fb-finished@example.invalid', password1 => 'secret-pass', password2 => 'secret-pass', facebook_uid => '9999', %fields]);
+    my $signup_cookie = sub { (($_[0]->header('Set-Cookie') // '') =~ m/(facebook_signup=[^;]+)/)[0] };
+    my $signup_field = sub { ($_[0]->content =~ m/name="facebook_signup" value="([^"]+)"/)[0] };
+    my $create = sub {
+        my ($cookie, %fields) = @_;
+        return $request->(POST 'http://localhost/account/create', Cookie => $cookie // '',
+            Content => [%{{username => 'fb-finished', email => 'fb-finished@example.invalid', password1 => 'secret-pass', password2 => 'secret-pass', facebook_uid => '9999', %fields}}]);
     };
-    my ($signup) = ($callback->({id => '9009', name => 'No Email'})->header('Set-Cookie') // '') =~ m/(facebook_signup=[^;]+)/;
-    ok $signup, 'the finish-signup form remembers the Facebook account in a cookie';
-    like $finish_signup->($signup, password2 => 'other-pass')->content, qr/do not match/, 'a finish-signup form error is shown';
+    my $form = $callback->({id => '9009', name => 'No Email'});
+    my $signup = $signup_cookie->($form);
+    ok $signup && $signup_field->($form), 'the finish-signup form remembers the Facebook account in a cookie and the form';
+    my $form_error = $create->($signup, password2 => 'other-pass', facebook_signup => $signup_field->($form));
+    like $form_error->content, qr/do not match/, 'a finish-signup form error is shown';
     is $users->search({username => 'fb-finished'})->count, 0, 'a finish-signup form error makes no account';
-    my $finished = $finish_signup->($signup);
+    $create->($signup, facebook_signup => $signup_field->($form_error));
     my $made = $users->search({username => 'fb-finished'})->single;
-    is $made && $made->facebook_uid, '9009', 'finishing signup after a form error links the account to the Facebook id, not a posted one';
-    like $finished->header('Set-Cookie') // '', qr/facebook_signup=;.*expires=/i, 'finishing signup expires the Facebook signup cookie';
+    is $made && $made->facebook_uid, '9009', 'finishing signup from the form error page links the account to the Facebook id, not a posted one';
     is session_user_id($callback->({id => '9009'})), $made && $made->id, 'the account made by finishing signup logs in with Facebook';
-    my $again = $finish_signup->($signup, username => 'fb-finished-again', email => 'fb-finished-again@example.invalid');
-    is $again->code, 400, 'a used Facebook signup cookie is refused';
+    my $again = $create->($signup, username => 'fb-finished-again', email => 'fb-finished-again@example.invalid', facebook_signup => $signup_field->($form));
+    is $again->code, 400, 'a used Facebook signup is refused';
     like $again->content, qr/Start the Facebook login again/, 'the refusal says to start Facebook login again';
-    is $users->search({username => 'fb-finished-again'})->count, 0, 'a used Facebook signup cookie makes no account';
+    is $users->search({username => 'fb-finished-again'})->count, 0, 'a used Facebook signup makes no account';
 
-    my ($taken_signup) = ($callback->({id => '9119'})->header('Set-Cookie') // '') =~ m/(facebook_signup=[^;]+)/;
+    my $abandoned = $callback->({id => '9229'});
+    $create->($signup_cookie->($abandoned), username => 'fb-plain', email => 'fb-plain@example.invalid');
+    my $plain = $users->search({username => 'fb-plain'})->single;
+    ok $plain, 'a normal signup in a browser with an abandoned Facebook signup makes an account';
+    is $plain && $plain->facebook_uid, undef, 'a normal signup is not linked to an abandoned Facebook signup';
+    $create->('facebook_signup=other', username => 'fb-forged', email => 'fb-forged@example.invalid', facebook_signup => $signup_field->($abandoned));
+    is $users->search({username => 'fb-forged'})->count, 0, 'a Facebook signup posted without its own cookie is refused';
+    {
+        local Wing->config->config->{facebook};
+        $create->($signup_cookie->($abandoned), username => 'fb-no-facebook', email => 'fb-no-facebook@example.invalid');
+        is $users->search({username => 'fb-no-facebook'})->count, 1, 'a normal signup works with a leftover Facebook signup cookie after Facebook is turned off';
+    }
+
+    my $late = $callback->({id => '9119'});
     $users->create({username => 'fb-late', email => 'fb-late@example.invalid', facebook_uid => '9119'});
-    $finish_signup->($taken_signup, username => 'fb-second', email => 'fb-second@example.invalid');
+    my $linked_meanwhile = $create->($signup_cookie->($late), username => 'fb-second', email => 'fb-second@example.invalid', facebook_signup => $signup_field->($late));
     is $users->search({username => 'fb-second'})->count, 0, 'finishing signup is refused when another account linked the Facebook id meanwhile';
+    $create->($signup_cookie->($late), username => 'fb-second', email => 'fb-second@example.invalid', facebook_signup => $signup_field->($linked_meanwhile));
+    is $users->search({username => 'fb-second', facebook_uid => undef})->count, 1, 'after that refusal a normal signup from its page works';
 
     for my $answer (['1001'], 'not a hash') {
         is $callback->($answer)->code, 401, 'a Facebook answer that is not an object is refused';

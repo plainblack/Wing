@@ -1,4 +1,7 @@
 <form action="/account/create" method="POST" enctype="multipart/form-data">
+    [% IF facebook_signup %]
+        <input type="hidden" name="facebook_signup" value="[% facebook_signup FILTER html %]">
+    [% END %]
     [% IF params.redirect_after %]
         <input type="hidden" name="redirect_after" value="[% params.redirect_after %]">
     [% END %]

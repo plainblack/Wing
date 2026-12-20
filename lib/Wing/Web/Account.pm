@@ -283,13 +283,21 @@ post '/account/create' => sub {
     my %params = params;
     my $users = site_db()->resultset('User');
     my $user = $users->new({});
-    my $signup = cookies->{facebook_signup};
-    my $signup_key = defined $signup && length $signup->value ? 'facebook-signup-'.$signup->value : undef;
-    my $facebook_uid = defined $signup_key ? Wing->cache->get($signup_key) : undef;
-    if (defined $signup_key && !defined $facebook_uid) {
-        set_facebook_cookie(facebook_signup => '', '-1d', '/account/create');
-        status 400;
-        return display_login({ error_message => 'Your Facebook signup expired or was already used. Start the Facebook login again.' });
+    # Only the finish-signup form carries the token, so a leftover cookie never links a normal signup.
+    my $signup = string_param('facebook_signup');
+    my $facebook_uid;
+    if (defined $signup && length $signup) {
+        my $cookie = cookies->{facebook_signup};
+        $facebook_uid = Wing->cache->get('facebook-signup-'.$signup) if defined $cookie && $cookie->value eq $signup;
+        unless (defined $facebook_uid) {
+            status 400;
+            return display_login({ error_message => 'Your Facebook signup expired or was already used. Start the Facebook login again.' });
+        }
+        if ($users->search({facebook_uid => $facebook_uid, permanently_deactivated => 0})->count) {
+            Wing->cache->remove('facebook-signup-'.$signup);
+            status 443;
+            return display_login({ error_message => 'That Facebook account is already linked to an account here. Log in with Facebook instead.' });
+        }
     }
     eval {
         if (Wing->config->get('captcha/on_create_account')) {
@@ -297,11 +305,6 @@ post '/account/create' => sub {
         }
         $user->verify_creation_params(\%params, $user);
         $user->verify_posted_params(\%params, $user);
-        if (defined $facebook_uid) {
-            ouch 443, 'That Facebook account is already linked to an account here. Log in with Facebook instead.'
-                if $users->search({facebook_uid => $facebook_uid, permanently_deactivated => 0})->count;
-            $user->facebook_uid($facebook_uid);
-        }
         if (params->{password1} eq params->{password2}) {
             $user->encrypt_and_set_password(params->{password1});
         }
@@ -310,13 +313,24 @@ post '/account/create' => sub {
         }
     };
     if ($@) {
-        return display_login({ error_message => bleep });
+        return display_login({ error_message => bleep, facebook_signup => defined $facebook_uid ? $signup : undef });
+    }
+    if (defined $facebook_uid) {
+        # Two posts of one form could both pass the checks above, so only the first to claim the token links.
+        my $claimed = eval { Wing->cache->take_authentication_slot('facebook-signup-claim:'.$signup, 1, 60 * 30) };
+        if ($@) {
+            Wing->log->error('Could not claim Facebook signup. Verify the Memcached::Fast configuration and connection.');
+            status 503;
+            return display_login({ error_message => 'Facebook signup is temporarily unavailable. Please try again.' });
+        }
+        unless ($claimed) {
+            status 400;
+            return display_login({ error_message => 'Your Facebook signup expired or was already used. Start the Facebook login again.' });
+        }
+        $user->facebook_uid($facebook_uid);
     }
     $user->insert;
-    if (defined $facebook_uid) {
-        Wing->cache->remove($signup_key);
-        set_facebook_cookie(facebook_signup => '', '-1d', '/account/create');
-    }
+    Wing->cache->remove('facebook-signup-'.$signup) if defined $facebook_uid;
     return login($user);
 };
 
@@ -592,7 +606,7 @@ get '/account/facebook/postback' => sub {
         my $signup = Crypt::PRNG::random_string(36);
         Wing->cache->set('facebook-signup-'.$signup, $fbuser->{id}, 60 * 30);
         set_facebook_cookie(facebook_signup => $signup, '+30m', '/account/create');
-        return template 'account/finish_facebook', add_captcha_to_vars({ facebook => $fbuser });
+        return template 'account/finish_facebook', add_captcha_to_vars({ facebook => $fbuser, facebook_signup => $signup });
     }
     if ($users->search({email => $email})->count) {
         status 443;
