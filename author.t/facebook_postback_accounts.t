@@ -134,12 +134,23 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     ok $signup && $signup_field->($form), 'the finish-signup form remembers the Facebook account in a cookie and the form';
     my $form_error = $create->($signup, password2 => 'other-pass', facebook_signup => $signup_field->($form));
     like $form_error->content, qr/do not match/, 'a finish-signup form error is shown';
+    like $form_error->content, qr/Facebook registration nearly complete/, 'a finish-signup form error keeps saying the account will use Facebook';
     is $users->search({username => 'fb-finished'})->count, 0, 'a finish-signup form error makes no account';
-    $create->($signup, facebook_signup => $signup_field->($form_error));
+    my $taken_name = $create->($signup, username => 'fb-linker', facebook_signup => $signup_field->($form_error));
+    like $taken_name->content, qr/already been used/, 'finishing signup with a taken username says so';
+    like $taken_name->content, qr/Facebook registration nearly complete/, 'a taken username keeps the finish-signup form';
+    my $unavailable = do {
+        no warnings 'redefine';
+        local *Wing::Cache::take_authentication_slot = sub { die "memcached is down\n" };
+        $create->($signup_cookie->($taken_name), facebook_signup => $signup_field->($taken_name));
+    };
+    is $unavailable->code, 503, 'finishing signup while the cache cannot claim the signup says to try again';
+    my $finished = $create->($signup_cookie->($taken_name), facebook_signup => $signup_field->($unavailable));
     my $made = $users->search({username => 'fb-finished'})->single;
-    is $made && $made->facebook_uid, '9009', 'finishing signup from the form error page links the account to the Facebook id, not a posted one';
+    is $made && $made->facebook_uid, '9009', 'finishing signup after form errors links the account to the Facebook id, not a posted one';
+    like $finished->header('Set-Cookie') // '', qr/facebook_signup=;[^,]*expires=/i, 'finishing signup expires the Facebook signup cookie';
     is session_user_id($callback->({id => '9009'})), $made && $made->id, 'the account made by finishing signup logs in with Facebook';
-    my $again = $create->($signup, username => 'fb-finished-again', email => 'fb-finished-again@example.invalid', facebook_signup => $signup_field->($form));
+    my $again = $create->($signup_cookie->($taken_name), username => 'fb-finished-again', email => 'fb-finished-again@example.invalid', facebook_signup => $signup_field->($unavailable));
     is $again->code, 400, 'a used Facebook signup is refused';
     like $again->content, qr/Start the Facebook login again/, 'the refusal says to start Facebook login again';
     is $users->search({username => 'fb-finished-again'})->count, 0, 'a used Facebook signup makes no account';
