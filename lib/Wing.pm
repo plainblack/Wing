@@ -200,7 +200,7 @@ my $_cachelog_skip = $_config->get('cachelog_skip') // [];
         my ($self, $action, $key, $value) = @_;
         return unless defined $_cachelog;
         # These keys or values hold reset and confirmation tokens, session ids, password hashes or SSO tokens.
-        return if $key =~ /\A(?:password_reset|2factor-|session-|user-data-|sso)|_is_human\z/;
+        return if $key =~ /\A(?:password_reset|2factor-|session-|user-data-|sso|facebook-signup-)|_is_human\z/;
         return if grep { index($key, $_) == 0 } @$_cachelog_skip;
         my $out = $value;
         if (ref $out eq 'HASH' || ref $out eq 'ARRAY') {
@@ -258,6 +258,10 @@ my $_cachelog_skip = $_config->get('cachelog_skip') // [];
             return $count <= $limit if $count;
         }
         die "Wing could not update an authentication limit in Memcached. Check the cache connection.\n";
+    }
+    sub release_authentication_slot {
+        my ($self, $scope) = @_;
+        return $self->{chi}->memd->delete('wing-authentication:'.sha256_hex(Encode::encode_utf8($scope)));
     }
     sub flush {
         my $self = shift;

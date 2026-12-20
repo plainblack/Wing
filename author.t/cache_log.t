@@ -31,6 +31,7 @@ Wing->cache->set('user-data-'.$user->id, {password_hash => 'cachelog-secret-hash
 Wing->cache->get('user-data-'.$user->id);
 Wing->cache->set($session->id.'_is_human', 1);
 Wing->cache->set('ssocachelog-sso-token', {user_id => $user->id});
+Wing->cache->set('facebook-signup-cachelog-signup-token', '1234567890');
 Wing->cache->set('app-secret-code', 'cachelog-app-secret-value');
 Wing->cache->set('cachelog-ordinary', 'cachelog-ordinary-value');
 
@@ -41,6 +42,7 @@ unlike $logged, qr/2factor-/, 'cache logging skips secondary-auth keys, which ho
 unlike $logged, qr/\Q${\ $session->id}\E/, 'cache logging never records a session id, which signs a user in';
 unlike $logged, qr/cachelog-secret-hash|user-data-/, 'cache logging skips cached user rows, which hold password hashes';
 unlike $logged, qr/cachelog-sso-token/, 'cache logging never records an SSO token';
+unlike $logged, qr/cachelog-signup-token/, 'cache logging never records a Facebook signup token';
 unlike $logged, qr/cachelog-app-secret-value|app-secret-/, 'cache logging skips the key prefixes the app lists in cachelog_skip';
 like $logged, qr/cachelog-ordinary-value/, 'cache logging still records ordinary entries';
 

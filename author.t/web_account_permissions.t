@@ -102,6 +102,7 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         my $callback = $request->(GET 'http://localhost/account/facebook/postback?code=test-code',
             Cookie => 'session_id='.$sso_session->id);
         is $callback->code, 450, 'Facebook account linking refuses SSO credentials';
+        is $request->(GET 'http://localhost/account/facebook', Cookie => 'session_id='.$sso_session->id)->code, 450, 'starting Facebook linking refuses SSO credentials';
         unlike $callback->header('Set-Cookie') || '', qr/session_id=/, 'Facebook callback cannot mint a site session from SSO';
         is $oauth_requests, 0, 'SSO callback is refused before external OAuth requests';
         my $start = $request->(GET 'http://localhost/account/facebook');
@@ -120,7 +121,9 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
             local Wing->config->config->{facebook}{secret};
             is $request->(GET 'http://localhost/account/facebook')->code, 404, 'Facebook login is unavailable without its app secret';
         }
-        my $site = 'session_id='.$user->start_session({sso => 0})->id;
+        my $site_session = $user->start_session({sso => 0});
+        $user->mark_secondary_auth_verified($site_session);
+        my $site = 'session_id='.$site_session->id;
         for my $forged (
             ['missing cookie', '&state='.$state, $site],
             ['missing state', '', "$site; facebook_state=$state"],
