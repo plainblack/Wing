@@ -96,7 +96,7 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         $created->delete if $created;
     }
 
-    for my $email ({}, ['fb-local@example.invalid'], '') {
+    for my $email ({}, ['fb-local@example.invalid'], '', ' ', 'not an address', ('a' x 250).'@example.invalid') {
         is $callback->({id => '8008', email => $email})->code, 200, 'a Facebook answer without a usable email gets the finish-signup form';
         is $users->search({facebook_uid => '8008'})->count, 0, 'no account is made from a Facebook answer without a usable email';
     }
