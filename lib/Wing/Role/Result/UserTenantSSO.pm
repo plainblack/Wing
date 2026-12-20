@@ -47,7 +47,7 @@ around describe => sub {
 };
 
 # The master site already accepted a synced email, so refusing it here would block that user's tenant sign-in.
-has email_from_master => (is => 'rw', default => 0);
+has email_from_master => (is => 'rw');
 
 sub sync_with_remote_data {
     my $self = shift;
@@ -56,7 +56,7 @@ sub sync_with_remote_data {
     foreach my $field ( @syncable_fields ) {
         $self->$field($data->{$field});
     }
-    $self->email_from_master(1) if grep { $_ eq 'email' } @syncable_fields;
+    $self->email_from_master($self->email) if grep { $_ eq 'email' } @syncable_fields;
 }
 
 1;

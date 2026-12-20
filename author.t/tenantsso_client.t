@@ -133,9 +133,17 @@ my $tenant_ellis = $site_db->resultset('User')->search({master_user_id => $ellis
 ok $tenant_ellis, 'the tenant copy is created';
 my $local_edit = eval { $tenant_ellis->email('ellis-other'); $tenant_ellis->update; 1 } ? undef : $@;
 is eval { $local_edit->code }, 442, 'a local edit of a tenant copy still needs a valid email';
+Wing->db->resultset('User')->search({id => $ellis->id})->update({email => 'ellis-plain-2'});
 $mech->cookie_jar(HTTP::CookieJar::LWP->new());
 $mech->post('http://localhost.localdomain/login', { login => 'ellis@redding.mx', password => 'Redding', });
-is $mech->status, 302, 'a later tenant sign-in syncs an owner email that is no longer accepted';
+is $mech->status, 302, 'a later tenant sign-in syncs a changed owner email that is no longer accepted';
+is $tenant_ellis->get_from_storage->email, 'ellis-plain-2', 'the changed owner email is stored on the tenant copy';
+my $synced = $site_db->resultset('User')->new({});
+$synced->sync_with_remote_data({username => 'synced-copy', email => 'synced-plain'}, qw(username email));
+$synced->master_user_id('synced-master-id');
+ok eval { $synced->insert; 1 }, 'a synced copy keeps the email the master site sent';
+my $same_object_edit = eval { $synced->email('synced-other'); $synced->update; 1 } ? undef : $@;
+is eval { $same_object_edit->code }, 442, 'a later local edit on the same synced object still needs a valid email';
 
 note "Tenant user logs into to tenant site";
 $mech->cookie_jar(HTTP::CookieJar::LWP->new());

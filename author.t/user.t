@@ -87,8 +87,14 @@ subtest 'an email must be exactly a clean address' => sub {
     $users->search({id => $legacy->id})->update({email => 'legacy-plain'});
     $legacy->discard_changes;
     ok eval { $legacy->update({real_name => 'Legacy'}); 1 }, 'an older account can still change fields other than username and email';
+    ok eval { $legacy->update({email => 'legacy-plain', real_name => 'Legacy Again'}); 1 },
+        'an older account can resend its unchanged email with another change';
     is $error_code->(sub { $legacy->update({username => 'clean-legacy-renamed'}) }), 442,
         'changing the username checks the email it will be saved with';
+    my $ampersand = $users->new({username => 'clean-ampersand'});
+    $ampersand->email('sales&support@example.invalid');
+    ok eval { $ampersand->insert; 1 }, 'a valid address with & is accepted';
+    is $ampersand->get_from_storage->email, 'sales&support@example.invalid', 'a valid address with & is stored as typed';
 };
 
 $user->delete;
