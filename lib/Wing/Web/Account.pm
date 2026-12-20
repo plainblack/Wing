@@ -331,9 +331,9 @@ post '/account/create' => sub {
         }
         end_facebook_signup($signup);
         $user->facebook_uid($facebook_uid);
-        # Username and email uniqueness is checked on insert, so a taken one goes back to the form with a new token.
+        # Username and email are checked on insert, so a taken or invalid one goes back to the form with a new token.
         unless (eval { $user->insert; 1 }) {
-            die $@ unless kiss 443;
+            die $@ unless kiss(442) || kiss(443);
             my $message = bleep;
             $signup = start_facebook_signup($facebook_uid);
             return $form_error->($message);
@@ -631,7 +631,7 @@ sub facebook_login {
     $user->email($email);
     $user->username($username);
     unless (eval { $user->insert; 1 }) {
-        die $@ unless kiss 443;
+        die $@ unless kiss(442) || kiss(443);
         status 443;
         return display_login({ error_message => bleep });
     }

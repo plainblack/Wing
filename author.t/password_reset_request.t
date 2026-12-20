@@ -149,6 +149,11 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         is_deeply $reset_mail_for->('reset-plain'), [$named->email], 'the username owner gets the reset';
         is $login_user_id->('reset-plain', 'plain-pass'), $named->id, 'login reaches the username owner';
     };
+    subtest 'a login with @ that is no account email is a username' => sub {
+        my $handle = $with_password->({username => 'reset-handle@home', email => 'reset-handle@example.invalid'}, 'handle-pass');
+        is_deeply $reset_mail_for->('reset-handle@home'), [$handle->email], 'the username owner gets the reset';
+        is $login_user_id->('reset-handle@home', 'handle-pass'), $handle->id, 'login reaches the username owner';
+    };
     subtest 'an active email owner who wants no email gets no reset, and the account with that username gets none either' => sub {
         my $quiet = $users->create({username => 'reset-quiet', email => 'reset-quiet@example.invalid', no_email => 1});
         $legacy_username->($users->create({username => 'reset-loud', email => 'reset-loud@example.invalid'}), $quiet->email);

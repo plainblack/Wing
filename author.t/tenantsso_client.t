@@ -129,7 +129,13 @@ Wing->db->resultset('User')->search({id => $ellis->id})->update({email => 'ellis
 $mech->cookie_jar(HTTP::CookieJar::LWP->new());
 $mech->post('http://localhost.localdomain/login', { login => 'ellis@redding.mx', password => 'Redding', });
 is $mech->status, 302, 'first tenant sign-in copies an owner account whose email is no longer accepted';
-is $site_db->resultset('User')->search({master_user_id => $ellis->id})->count, 1, 'the tenant copy is created';
+my $tenant_ellis = $site_db->resultset('User')->search({master_user_id => $ellis->id})->single;
+ok $tenant_ellis, 'the tenant copy is created';
+my $local_edit = eval { $tenant_ellis->email('ellis-other'); $tenant_ellis->update; 1 } ? undef : $@;
+is eval { $local_edit->code }, 442, 'a local edit of a tenant copy still needs a valid email';
+$mech->cookie_jar(HTTP::CookieJar::LWP->new());
+$mech->post('http://localhost.localdomain/login', { login => 'ellis@redding.mx', password => 'Redding', });
+is $mech->status, 302, 'a later tenant sign-in syncs an owner email that is no longer accepted';
 
 note "Tenant user logs into to tenant site";
 $mech->cookie_jar(HTTP::CookieJar::LWP->new());

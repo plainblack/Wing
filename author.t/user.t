@@ -61,10 +61,17 @@ subtest 'a username and an email can each name only one account' => sub {
     $other->discard_changes;
     is $error_code->(sub { $other->update({username => 'clash-holder@example.invalid'}) }), 443,
         'a username change passed to update cannot take another account email';
-    is $error_code->(sub { $users->create({username => 'clash-new', email => 'CLASH-OTHER@example.invalid'}) }), 443,
-        'a new email cannot be another account username, in any letter case';
     $users->create({username => 'handle@clash', email => 'clash-handle@example.invalid'});
+    my $error = do { eval { $users->create({username => 'clash-new', email => 'HANDLE@CLASH'}) }; $@ };
+    like "$error", qr/The email HANDLE\@CLASH is not available/, 'a new email cannot be another account username, in any letter case';
     is $error_code->(sub { $other->update({email => 'handle@clash'}) }), 443, 'an email change cannot take another account username';
+    my $older = $users->create({username => 'clash-older', email => 'clash-older@example.invalid'});
+    # Older accounts may already clash, so this writes one straight to the table.
+    $users->search({id => $older->id})->update({username => 'clash-holder@example.invalid'});
+    $older->discard_changes;
+    $error = do { eval { $older->update({email => 'clash-older-new@example.invalid'}) }; $@ };
+    like "$error", qr/The username clash-holder\@example.invalid is not available/,
+        'changing only the email checks the username it will be saved with';
     ok $users->create({username => 'clash-self@example.invalid', email => 'clash-self@example.invalid'}),
         'one account may use its own email as its username';
 };

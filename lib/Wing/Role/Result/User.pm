@@ -713,10 +713,9 @@ sub generate_password_reset_code {
 sub check_login_columns {
     my ($self, $username, $email) = @_;
     my $has_email = defined $email && length $email;
-    # The master site already accepted the email of a tenant copy, so refusing it here would block that user's sign-in.
-    my $synced_copy = $self->can('master_user_id') && $self->master_user_id;
+    my $from_master = $self->can('email_from_master') && $self->email_from_master;
     ouch(442, "The email $email is not a valid email address. Enter only an address, like name\@example.com.", 'email')
-        if $has_email && !$synced_copy && !Wing::Util::is_clean_email($email);
+        if $has_email && !$from_master && !Wing::Util::is_clean_email($email);
     my $others = $self->result_source->resultset->search($self->in_storage ? {id => {'!=' => $self->id}} : {});
     ouch(443, "The email $email is not available. Choose a different email address.", 'email')
         if $has_email && $others->search({username => $email})->count;
