@@ -289,7 +289,7 @@ post '/account/create' => sub {
     if (defined $signup && length $signup) {
         my $cookie = cookies->{facebook_signup};
         # Without its own cookie the post may come from another site or an old tab, so it must not end the real signup.
-        my $owned = defined $cookie && $cookie->value eq $signup;
+        my $owned = defined $cookie && ($cookie->value // '') eq $signup;
         $facebook_uid = Wing->cache->get('facebook-signup-'.$signup) if $owned;
         unless (defined $facebook_uid) {
             end_facebook_signup($signup) if $owned;
@@ -316,8 +316,17 @@ post '/account/create' => sub {
         }
     };
     return $form_error->(bleep) if $@;
-    return create_user($user) unless defined $facebook_uid;
+    unless (defined $facebook_uid) {
+        $user->insert;
+        return login($user);
+    }
     return with_facebook_uid_lock($facebook_uid, sub {
+        # Another post of this form may have used the token while this one waited.
+        unless ((Wing->cache->get('facebook-signup-'.$signup) // '') eq $facebook_uid) {
+            end_facebook_signup($signup);
+            status 400;
+            return display_login({ error_message => 'Your Facebook signup expired or was already used. Start the Facebook login again.' });
+        }
         if ($users->search({facebook_uid => $facebook_uid, permanently_deactivated => 0})->count) {
             end_facebook_signup($signup);
             status 400;
@@ -325,23 +334,16 @@ post '/account/create' => sub {
         }
         end_facebook_signup($signup);
         $user->facebook_uid($facebook_uid);
-        return create_user($user, sub {
+        # Username and email uniqueness is checked on insert, so a taken one goes back to the form with a new token.
+        unless (eval { $user->insert; 1 }) {
+            die $@ unless kiss 443;
+            my $message = bleep;
             $signup = start_facebook_signup($facebook_uid);
-            return $form_error->(shift);
-        });
+            return $form_error->($message);
+        }
+        return login($user);
     });
 };
-
-# Username and email uniqueness is checked on insert, so a taken one goes back to the form.
-sub create_user {
-    my ($user, $form_error) = @_;
-    unless (eval { $user->insert; 1 }) {
-        die $@ unless kiss 443;
-        my $message = bleep;
-        return $form_error ? $form_error->($message) : display_login({ error_message => $message });
-    }
-    return login($user);
-}
 
 get '/account/reset-password' => sub {
     template 'account/reset-password';

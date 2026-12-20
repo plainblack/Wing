@@ -135,6 +135,7 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     my $form = $callback->({id => '9009', name => 'No Email'});
     my $signup = $signup_cookie->($form);
     ok $signup && $signup_field->($form), 'the finish-signup form remembers the Facebook account in a cookie and the form';
+    like $form->header('Set-Cookie') // '', qr{facebook_signup=\w+; path=/account/create; expires=[^;]+; SameSite=Lax; HttpOnly}, 'the signup cookie is HttpOnly, SameSite and sent only to /account/create';
     my $form_error = $create->($signup, password2 => 'other-pass', facebook_signup => $signup_field->($form));
     like $form_error->content, qr/do not match/, 'a finish-signup form error is shown';
     like $form_error->content, qr/Facebook registration nearly complete/, 'a finish-signup form error keeps saying the account will use Facebook';
@@ -186,6 +187,10 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     is $create->($signup_cookie->($busy_form), username => 'fb-busy', email => 'fb-busy-2@example.invalid', facebook_signup => $signup_field->($busy_form))->code, 409,
         'finishing signup is refused while another request works on the same Facebook id';
     is $users->search({username => 'fb-busy'})->count, 0, 'a refused busy finish-signup makes no account';
+    Wing->cache->release_authentication_slot('facebook-uid:9559');
+    $create->($signup_cookie->($busy_form), username => 'fb-busy', email => 'fb-busy-2@example.invalid', facebook_signup => $signup_field->($busy_form));
+    is $users->search({username => 'fb-busy', facebook_uid => '9559'})->count, 1, 'finishing signup works once the other request is done';
+    is $create->(undef, username => 'fb-busy', email => 'fb-busy-3@example.invalid')->code, 443, 'a normal signup with a taken username is refused with 443';
 
     my $late = $callback->({id => '9119'});
     $users->create({username => 'fb-late', email => 'fb-late@example.invalid', facebook_uid => '9119'});

@@ -102,6 +102,7 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         my $callback = $request->(GET 'http://localhost/account/facebook/postback?code=test-code',
             Cookie => 'session_id='.$sso_session->id);
         is $callback->code, 450, 'Facebook account linking refuses SSO credentials';
+        is $request->(GET 'http://localhost/account/facebook', Cookie => 'session_id='.$sso_session->id)->code, 450, 'starting Facebook linking refuses SSO credentials';
         unlike $callback->header('Set-Cookie') || '', qr/session_id=/, 'Facebook callback cannot mint a site session from SSO';
         is $oauth_requests, 0, 'SSO callback is refused before external OAuth requests';
         my $start = $request->(GET 'http://localhost/account/facebook');
