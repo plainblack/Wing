@@ -84,11 +84,8 @@ post '/login' => sub {
     my $password = string_param('password');
     return display_login({ error_message => 'You must specify a username or email address.'}) unless defined $username && length $username;
     return display_login({ error_message => 'You must specify a password.'}) unless defined $password && length $password;
-    my $user = site_db()->resultset('User')->search({email => $username },{rows=>1})->single;
+    my $user = Wing::Password::find_user_by_login(site_db()->resultset('User'), $username);
     my @syncable_fields = qw/username email real_name use_as_display_name/;
-    unless (defined $user) {
-        $user = site_db()->resultset('User')->search({username => $username },{rows=>1})->single;
-    }
     if (vars->{is_tenant} && Wing->config->get('tenants/sso_key')) {
         ##Tenant SSO logins and sync
         my $wing = Wing::Client->new( uri => Wing->config->get('tenants/sso_hostname') );

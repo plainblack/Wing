@@ -23,9 +23,7 @@ sub run {
     my $stats = $job->stats or die "Could not read the password reset job age. Check the Wingman connection.\n";
     return delete_job($job) if $stats->age >= RESET_COOLDOWN;
 
-    my $users = Wing->db->resultset('User');
-    my $user = $users->search({username => $login}, {rows => 1})->single
-        // $users->search({email => $login}, {rows => 1})->single;
+    my $user = Wing::Password::find_user_by_login(Wing->db->resultset('User'), $login);
     return delete_job($job) unless defined $user && !$user->permanently_deactivated && !$user->no_email && length $user->email;
     return delete_job($job) unless Email::Address::XS->parse_bare_address($user->email)->is_valid;
 

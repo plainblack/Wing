@@ -98,6 +98,16 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         }
         is $status_checks, 0, 'reset submission never consults live job status';
     };
+    subtest 'a reset by email goes to the email owner even when another username is that email' => sub {
+        my $owner = $users->create({username => 'reset-owner', email => 'reset-owner@example.invalid'});
+        $users->create({username => $owner->email, email => 'reset-squatter@example.invalid'});
+        is $submit->($owner->email, '192.0.2.37')->code, 302, 'reset request is accepted';
+        my $job = $queue->reserve(0);
+        ok $job, 'reset job was queued';
+        $job->run if $job;
+        is_deeply [map { $_->header('To') } @emails], [$owner->email], 'only the email owner gets the reset';
+        @emails = ();
+    };
     subtest 'a separate worker sends eligible resets and shares the code with web' => sub {
         $users->create({username => 'reset-optout', email => 'reset-optout@example.invalid', no_email => 1});
         $users->create({username => 'reset-nomail'});
