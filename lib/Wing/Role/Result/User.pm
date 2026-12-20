@@ -8,6 +8,7 @@ use Encode ();
 use DateTime;
 use Data::GUID;
 use Ouch;
+use Wing::Util ();
 use Moose::Role;
 use Crypt::PRNG ();
 use URI::Escape ();
@@ -152,7 +153,8 @@ before wing_finalize_class => sub {
             dbic    => { data_type => 'varchar', size => 255, is_nullable => 1 },
             view    => 'private',
             edit    => 'unique',
-            filter  => sub { Wing::ContentFilter::neutralize_html(\$_[0]); return $_[0]; },
+            # Escaping & would turn a valid address into an invalid one.
+            filter  => sub { Wing::ContentFilter::neutralize_html(\$_[0], {entities => 1}); return $_[0]; },
         },
         last_ip                   => {
             dbic    => { data_type => 'varchar', size => 20, is_nullable => 1 },
@@ -707,6 +709,35 @@ sub generate_password_reset_code {
     Wing->cache->set(Wing::Password::reset_code_cache_key($code), $self->id, 60 * 60 * 24);
     return $code;
 }
+
+# Login and password reset look a typed login up in both columns, so the text must name one account.
+sub check_login_columns {
+    my ($self, $username, $email) = @_;
+    my $has_email = defined $email && length $email;
+    my $from_master = $self->can('email_from_master') && ($self->email_from_master // '') eq $email;
+    ouch(442, "The email $email is not a valid email address. Enter only an address, like name\@example.com.", 'email')
+        if $has_email && !$from_master && !Wing::Util::is_clean_email($email);
+    my $others = $self->result_source->resultset->search($self->in_storage ? {id => {'!=' => $self->id}} : {});
+    ouch(443, "The email $email is not available. Choose a different email address.", 'email')
+        if $has_email && $others->search({username => $email})->count;
+    ouch(443, "The username $username is not available. Choose a different username.", 'username')
+        if defined $username && length $username && $others->search({email => $username})->count;
+}
+
+before insert => sub {
+    my $self = shift;
+    $self->check_login_columns(map { $self->get_column($_) } qw(username email));
+};
+
+before update => sub {
+    my ($self, $args) = @_;
+    my %changes = $self->get_dirty_columns;
+    for my $column (grep { ref $args eq 'HASH' && exists $args->{$_} } qw(username email)) {
+        $changes{$column} = $args->{$column} if ($args->{$column} // '') ne ($self->get_column($column) // '');
+    }
+    return unless exists $changes{username} || exists $changes{email};
+    $self->check_login_columns(map { exists $changes{$_} ? $changes{$_} : $self->get_column($_) } qw(username email));
+};
 
 # Changing a user's email invalidates all sessions' secondary auth and any pending
 # verification token so the new address must be re-verified. Toggling no_email does NOT

@@ -1,10 +1,11 @@
 package Wing::Util;
 use List::MoreUtils qw(any);
 use Ouch;
+use Email::Address::XS;
 
 require Exporter;
 @ISA = qw(Exporter);
-@EXPORT_OK = qw(randint random_element commify is_in generate_trigram_from_string trigram_match_against);
+@EXPORT_OK = qw(randint random_element commify is_in generate_trigram_from_string trigram_match_against is_clean_email);
 
 =head1 NAME
 
@@ -169,6 +170,20 @@ sub trigram_match_against {
     my ($string, $dbix_slot_prefix) = @_;
     $dbix_slot_prefix //= 'me';
     return \['match('.$dbix_slot_prefix.'.trigram_search) against(? in boolean mode)',generate_trigram_from_string($string)];
+}
+
+
+=head2 is_clean_email( email )
+
+Returns true when C<email> is exactly one valid address, with no spaces, comments or other text around it.
+
+=cut
+
+sub is_clean_email {
+    my ($email) = @_;
+    return 0 unless defined $email && !ref $email;
+    my $parsed = Email::Address::XS->parse_bare_address($email);
+    return $parsed->is_valid && $parsed->address eq $email;
 }
 
 1;

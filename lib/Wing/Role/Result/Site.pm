@@ -126,6 +126,7 @@ sub create_database {
             $remote_copy->$prop($owner->$prop);
         }
         $remote_copy->master_user_id($owner->id);
+        $remote_copy->email_from_master($remote_copy->email);
         $remote_copy->admin(1);
         $remote_copy->insert;
     }

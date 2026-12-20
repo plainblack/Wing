@@ -109,7 +109,12 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         'Facebook login works when the Facebook email belongs to another account';
     is fresh($holder)->email, 'fb-holder@example.invalid', 'Facebook login keeps the user\'s own email';
 
-    for my $email ('fb-short@example.invalid', 'fb-new@example.invalid', 'a-facebook-email-longer-than-thirty@example.invalid') {
+    my $taken_username = $callback->({id => '70070070070070071', email => 'fb-new@example.invalid'});
+    is $taken_username->code, 443, 'a new Facebook user whose email is another account username is refused';
+    like $taken_username->content, qr/The email fb-new\@example\.invalid is not available/, 'the refusal says the email is not available';
+    is $users->search({facebook_uid => '70070070070070071'})->count, 0, 'no account is made for an email that is another account username';
+
+    for my $email ('fb-short@example.invalid', 'a-facebook-email-longer-than-thirty@example.invalid') {
         my $signup = $callback->({id => '70070070070070070', email => $email});
         my $created = $users->search({facebook_uid => '70070070070070070'})->single;
         ok $created, "a new Facebook user whose email $email cannot be a username gets a linked account";
@@ -120,7 +125,7 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         $created->delete if $created;
     }
 
-    for my $email ({}, ['fb-local@example.invalid'], '', ' ', 'not an address', ('a' x 250).'@example.invalid') {
+    for my $email ({}, ['fb-local@example.invalid'], '', ' ', 'not an address', ' fb-padded@example.invalid', ('a' x 250).'@example.invalid') {
         is $callback->({id => '8008', email => $email})->code, 200, 'a Facebook answer without a usable email gets the finish-signup form';
         is $users->search({facebook_uid => '8008'})->count, 0, 'no account is made from a Facebook answer without a usable email';
     }
@@ -143,18 +148,21 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     my $taken_name = $create->($signup, username => 'fb-linker', facebook_signup => $signup_field->($form_error));
     like $taken_name->content, qr/already been used/, 'finishing signup with a taken username says so';
     like $taken_name->content, qr/Facebook registration nearly complete/, 'a taken username keeps the finish-signup form';
+    my $bad_email = $create->($signup_cookie->($taken_name), email => 'fb-finished@', facebook_signup => $signup_field->($taken_name));
+    like $bad_email->content, qr/not a valid email address/, 'finishing signup with an invalid email says so';
+    like $bad_email->content, qr/Facebook registration nearly complete/, 'an invalid email keeps the finish-signup form';
     my $unavailable = do {
         no warnings 'redefine';
         local *Wing::Cache::take_authentication_slot = sub { die "memcached is down\n" };
-        $create->($signup_cookie->($taken_name), facebook_signup => $signup_field->($taken_name));
+        $create->($signup_cookie->($bad_email), facebook_signup => $signup_field->($bad_email));
     };
     is $unavailable->code, 503, 'finishing signup while the cache is down says to try again';
-    my $finished = $create->($signup_cookie->($taken_name), facebook_signup => $signup_field->($taken_name));
+    my $finished = $create->($signup_cookie->($bad_email), facebook_signup => $signup_field->($bad_email));
     my $made = $users->search({username => 'fb-finished'})->single;
     is $made && $made->facebook_uid, '9009', 'finishing signup after form errors links the account to the Facebook id, not a posted one';
     like $finished->header('Set-Cookie') // '', qr/facebook_signup=;[^,]*expires=/i, 'finishing signup expires the Facebook signup cookie';
     is session_user_id($callback->({id => '9009'})), $made && $made->id, 'the account made by finishing signup logs in with Facebook';
-    my $again = $create->($signup_cookie->($taken_name), username => 'fb-finished-again', email => 'fb-finished-again@example.invalid', facebook_signup => $signup_field->($taken_name));
+    my $again = $create->($signup_cookie->($bad_email), username => 'fb-finished-again', email => 'fb-finished-again@example.invalid', facebook_signup => $signup_field->($bad_email));
     is $again->code, 400, 'a used Facebook signup is refused';
     like $again->content, qr/Start the Facebook login again/, 'the refusal says to start Facebook login again';
     is $users->search({username => 'fb-finished-again'})->count, 0, 'a used Facebook signup makes no account';

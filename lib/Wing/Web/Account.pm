@@ -9,7 +9,7 @@ use Wing::SSO;
 use Wing::Client;
 use Facebook::OpenGraph;
 use Crypt::PRNG ();
-use Email::Address::XS;
+use Wing::Util ();
 use URI;
 use Wing::Captcha;
 use Wing::Password;
@@ -84,11 +84,8 @@ post '/login' => sub {
     my $password = string_param('password');
     return display_login({ error_message => 'You must specify a username or email address.'}) unless defined $username && length $username;
     return display_login({ error_message => 'You must specify a password.'}) unless defined $password && length $password;
-    my $user = site_db()->resultset('User')->search({email => $username },{rows=>1})->single;
+    my $user = Wing::Password::find_user_by_login(site_db()->resultset('User'), $username);
     my @syncable_fields = qw/username email real_name use_as_display_name/;
-    unless (defined $user) {
-        $user = site_db()->resultset('User')->search({username => $username },{rows=>1})->single;
-    }
     if (vars->{is_tenant} && Wing->config->get('tenants/sso_key')) {
         ##Tenant SSO logins and sync
         my $wing = Wing::Client->new( uri => Wing->config->get('tenants/sso_hostname') );
@@ -334,9 +331,9 @@ post '/account/create' => sub {
         }
         end_facebook_signup($signup);
         $user->facebook_uid($facebook_uid);
-        # Username and email uniqueness is checked on insert, so a taken one goes back to the form with a new token.
+        # Username and email are checked on insert, so a taken or invalid one goes back to the form with a new token.
         unless (eval { $user->insert; 1 }) {
-            die $@ unless kiss 443;
+            die $@ unless kiss(442) || kiss(443);
             my $message = bleep;
             $signup = start_facebook_signup($facebook_uid);
             return $form_error->($message);
@@ -617,7 +614,7 @@ sub facebook_login {
     }
     my $email = $fbuser->{email};
     unless (defined $email && !ref $email && length $email <= $users->result_source->column_info('email')->{size}
-            && Email::Address::XS->parse_bare_address($email)->is_valid) {
+            && Wing::Util::is_clean_email($email)) {
         # A hidden form field could be forged, so the verified id waits in the cache for POST /account/create.
         return template 'account/finish_facebook', add_captcha_to_vars({ facebook => $fbuser, facebook_signup => start_facebook_signup($fbuser->{id}) });
     }
@@ -633,7 +630,11 @@ sub facebook_login {
     $user->real_name($fbuser->{name});
     $user->email($email);
     $user->username($username);
-    $user->insert;
+    unless (eval { $user->insert; 1 }) {
+        die $@ unless kiss(442) || kiss(443);
+        status 443;
+        return display_login({ error_message => bleep });
+    }
     return login($user);
 }
 

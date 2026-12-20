@@ -98,10 +98,73 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         }
         is $status_checks, 0, 'reset submission never consults live job status';
     };
+    my $reset_mail_for = sub {
+        my ($login) = @_;
+        is $submit->($login, '192.0.2.37')->code, 302, 'reset request is accepted';
+        my $job = $queue->reserve(0);
+        ok $job, 'reset job was queued';
+        $job->run if $job;
+        my @to = map { $_->header('To') } @emails;
+        @emails = ();
+        return \@to;
+    };
+    my $login_user_id = sub {
+        my ($login, $password) = @_;
+        my $response = $request->(POST 'http://localhost/login', 'X-Real-IP' => '192.0.2.38', Content => [login => $login, password => $password]);
+        my ($id) = ($response->header('Set-Cookie') // '') =~ m/session_id=([^;]+)/;
+        return $id && Wing::Session->new(id => $id, db => Wing->db)->user_id;
+    };
+    my $with_password = sub {
+        my ($fields, $password) = @_;
+        my $account = $users->new($fields);
+        $account->encrypt_and_set_password($password);
+        return $account->insert;
+    };
+    # Accounts now refuse these clashes, so the fixtures write older data straight to the table.
+    my $legacy_username = sub {
+        my ($account, $username) = @_;
+        $users->search({id => $account->id})->update({username => $username});
+    };
+    subtest 'login and reset by email choose the email owner even when another username is that email' => sub {
+        my $owner = $with_password->({username => 'reset-owner', email => 'reset-owner@example.invalid'}, 'owner-pass');
+        my $squatter = $with_password->({username => 'reset-squatter', email => 'reset-squatter@example.invalid'}, 'squatter-pass');
+        $legacy_username->($squatter, $owner->email);
+        is_deeply $reset_mail_for->($owner->email), [$owner->email], 'only the email owner gets the reset';
+        is $login_user_id->($owner->email, 'owner-pass'), $owner->id, 'login with the email reaches the email owner';
+        is $login_user_id->($owner->email, 'squatter-pass'), undef, 'login with the email does not reach the account with that username';
+    };
+    subtest 'login and reset refuse a deactivated email owner instead of another account with that username' => sub {
+        my $active = $with_password->({username => 'reset-live', email => 'reset-live-inbox@example.invalid'}, 'live-pass');
+        $legacy_username->($active, 'reset-live@example.invalid');
+        my $gone = $users->create({username => 'reset-gone', email => 'reset-gone@example.invalid'});
+        $gone->deactivate;
+        $users->search({id => $gone->id})->update({email => 'reset-live@example.invalid'});
+        is_deeply $reset_mail_for->('reset-live@example.invalid'), [], 'no reset mail is sent';
+        is $login_user_id->('reset-live@example.invalid', 'live-pass'), undef, 'login does not reach the account with that username';
+    };
+    subtest 'a login without @ is only a username, even when an older account has it as its email' => sub {
+        my $named = $with_password->({username => 'reset-plain', email => 'reset-plain@example.invalid'}, 'plain-pass');
+        my $older = $users->create({username => 'reset-older', email => 'reset-older@example.invalid'});
+        $users->search({id => $older->id})->update({email => 'RESET-PLAIN'});
+        is_deeply $reset_mail_for->('reset-plain'), [$named->email], 'the username owner gets the reset';
+        is $login_user_id->('reset-plain', 'plain-pass'), $named->id, 'login reaches the username owner';
+    };
+    subtest 'a login with @ that is no account email is a username' => sub {
+        my $handle = $with_password->({username => 'reset-handle@home', email => 'reset-handle@example.invalid'}, 'handle-pass');
+        is_deeply $reset_mail_for->('reset-handle@home'), [$handle->email], 'the username owner gets the reset';
+        is $login_user_id->('reset-handle@home', 'handle-pass'), $handle->id, 'login reaches the username owner';
+    };
+    subtest 'an active email owner who wants no email gets no reset, and the account with that username gets none either' => sub {
+        my $quiet = $users->create({username => 'reset-quiet', email => 'reset-quiet@example.invalid', no_email => 1});
+        $legacy_username->($users->create({username => 'reset-loud', email => 'reset-loud@example.invalid'}), $quiet->email);
+        is_deeply $reset_mail_for->($quiet->email), [], 'no reset mail is sent';
+    };
     subtest 'a separate worker sends eligible resets and shares the code with web' => sub {
         $users->create({username => 'reset-optout', email => 'reset-optout@example.invalid', no_email => 1});
         $users->create({username => 'reset-nomail'});
-        $users->create({username => 'reset-badmail', email => 'no-domain@'});
+        my $badmail = $users->create({username => 'reset-badmail', email => 'reset-badmail@example.invalid'});
+        # Accounts now refuse a malformed email, so this writes older data straight to the table.
+        $users->search({id => $badmail->id})->update({email => 'no-domain@'});
         $users->create({username => 'reset-uncertain', email => 'reset-uncertain@example.invalid'});
         $users->create({username => 'reset-cachefail', email => 'reset-cachefail@example.invalid'});
         $users->create({username => 'reset-stale', email => 'reset-stale@example.invalid'});
