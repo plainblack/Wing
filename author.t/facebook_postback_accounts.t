@@ -86,19 +86,24 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         'Facebook login works when the Facebook email belongs to another account';
     is fresh($holder)->email, 'fb-holder@example.invalid', 'Facebook login keeps the user\'s own email';
 
-    for my $email ('fb-new@example.invalid', 'a-facebook-email-longer-than-thirty@example.invalid') {
+    for my $email ('fb-short@example.invalid', 'fb-new@example.invalid', 'a-facebook-email-longer-than-thirty@example.invalid') {
         my $signup = $callback->({id => '70070070070070070', email => $email});
         my $created = $users->search({facebook_uid => '70070070070070070'})->single;
         ok $created, "a new Facebook user whose email $email cannot be a username gets a linked account";
         is session_user_id($signup), $created && $created->id, "a new Facebook user whose email $email cannot be a username is logged in";
         is session_user_id($callback->({id => '70070070070070070', email => $email})), $created && $created->id, "the Facebook account made for $email logs in again";
         unlike $created && $created->username, qr/70070070070070070/, "the username made for $email does not reveal the Facebook id";
+        unlike $created && $created->username, qr/\@/, "the username made for $email does not reveal the email";
         $created->delete if $created;
     }
 
     for my $email ({}, ['fb-local@example.invalid'], '', ' ', 'not an address', ('a' x 250).'@example.invalid') {
         is $callback->({id => '8008', email => $email})->code, 200, 'a Facebook answer without a usable email gets the finish-signup form';
         is $users->search({facebook_uid => '8008'})->count, 0, 'no account is made from a Facebook answer without a usable email';
+    }
+
+    for my $answer (['1001'], 'not a hash') {
+        is $callback->($answer)->code, 401, 'a Facebook answer that is not an object is refused';
     }
 
     for my $id (undef, '', 'not-a-number', ['1001']) {

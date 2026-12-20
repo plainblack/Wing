@@ -538,7 +538,7 @@ get '/account/facebook/postback' => sub {
     my $fbuser = $fb->fetch('me');
 
     ouch 401, 'Could not authenticate your Facebook account.'
-        unless !ref $fbuser->{id} && ($fbuser->{id} // '') =~ m/\A[0-9]+\z/;
+        unless ref $fbuser eq 'HASH' && !ref $fbuser->{id} && ($fbuser->{id} // '') =~ m/\A[0-9]+\z/;
 
     my $users = site_db()->resultset('User');
     my $holders = $users->search({facebook_uid => $fbuser->{id}});
@@ -567,9 +567,9 @@ get '/account/facebook/postback' => sub {
         status 443;
         return display_login({ error_message => 'An account here already uses your Facebook email. Log in with your password, or set one at /account/reset-password if you have none, then connect Facebook at /account/facebook.' });
     }
-    my $username = $email;
-    $username = 'facebook-'.Crypt::PRNG::random_string(16)
-        while length $username > $users->result_source->column_info('username')->{size} || $users->search({username => $username})->count;
+    # Usernames are shown publicly, so neither the email nor the Facebook id may appear in one.
+    my $username;
+    do { $username = 'facebook-'.Crypt::PRNG::random_string(16) } while $users->search({username => $username})->count;
     $user = $users->new({});
     $user->facebook_uid($fbuser->{id});
     $user->real_name($fbuser->{name});
