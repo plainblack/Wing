@@ -98,15 +98,27 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         }
         is $status_checks, 0, 'reset submission never consults live job status';
     };
-    subtest 'a reset by email goes to the email owner even when another username is that email' => sub {
-        my $owner = $users->create({username => 'reset-owner', email => 'reset-owner@example.invalid'});
-        $users->create({username => $owner->email, email => 'reset-squatter@example.invalid'});
-        is $submit->($owner->email, '192.0.2.37')->code, 302, 'reset request is accepted';
+    my $reset_mail_for = sub {
+        my ($login) = @_;
+        is $submit->($login, '192.0.2.37')->code, 302, 'reset request is accepted';
         my $job = $queue->reserve(0);
         ok $job, 'reset job was queued';
         $job->run if $job;
-        is_deeply [map { $_->header('To') } @emails], [$owner->email], 'only the email owner gets the reset';
+        my @to = map { $_->header('To') } @emails;
         @emails = ();
+        return \@to;
+    };
+    subtest 'a reset by email goes to the email owner even when another username is that email' => sub {
+        my $owner = $users->create({username => 'reset-owner', email => 'reset-owner@example.invalid'});
+        my $squatter = $users->create({username => 'reset-squatter', email => 'reset-squatter@example.invalid'});
+        # Accounts now refuse a username that is another account's email, so this writes older data straight to the table.
+        $users->search({id => $squatter->id})->update({username => $owner->email});
+        is_deeply $reset_mail_for->($owner->email), [$owner->email], 'only the email owner gets the reset';
+    };
+    subtest 'a deactivated email match does not hide an active account with that username' => sub {
+        my $active = $users->create({username => 'reset-live@example.invalid', email => 'reset-live-inbox@example.invalid'});
+        $users->create({username => 'reset-gone', email => $active->username})->deactivate;
+        is_deeply $reset_mail_for->($active->username), [$active->email], 'the active username owner gets the reset';
     };
     subtest 'a separate worker sends eligible resets and shares the code with web' => sub {
         $users->create({username => 'reset-optout', email => 'reset-optout@example.invalid', no_email => 1});

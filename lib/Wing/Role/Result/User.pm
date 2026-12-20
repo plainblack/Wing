@@ -708,6 +708,29 @@ sub generate_password_reset_code {
     return $code;
 }
 
+# Login and password reset check email before username, so a username must not be another account's email.
+sub check_login_columns {
+    my ($self, %columns) = @_;
+    my ($username, $email) = @columns{qw(username email)};
+    ouch(442, "The email $email is not an email address. Enter an address like name\@example.com.", 'email')
+        if defined $email && length $email && $email !~ /\@/;
+    return unless defined $username && length $username;
+    my $others = $self->result_source->resultset->search($self->in_storage ? {id => {'!=' => $self->id}} : {});
+    ouch(443, "The username $username is another account's email address. Choose a different username.", 'username')
+        if $others->search({email => $username})->count;
+}
+
+before insert => sub {
+    my $self = shift;
+    $self->check_login_columns(map { $_ => $self->get_column($_) } qw(username email));
+};
+
+before update => sub {
+    my ($self, $args) = @_;
+    my %changes = ($self->get_dirty_columns, ref $args eq 'HASH' ? %$args : ());
+    $self->check_login_columns(map { exists $changes{$_} ? ($_ => $changes{$_}) : () } qw(username email));
+};
+
 # Changing a user's email invalidates all sessions' secondary auth and any pending
 # verification token so the new address must be re-verified. Toggling no_email does NOT
 # clear secondary auth so a verified user is never locked out of /account; APIKey and

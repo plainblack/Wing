@@ -49,6 +49,26 @@ my $copy = ref($user)->user_from_json(Wing->db, $json);
 is $copy->id, $user->id, 'user_from_json rebuilds the user';
 ok $copy->in_storage, 'user_from_json marks the user as stored';
 
+subtest 'a username cannot be another account email, and an email must be an address' => sub {
+    my $users = Wing->db->resultset('User');
+    my $holder = $users->create({username => 'clash-holder', email => 'clash-holder@example.invalid'});
+    my $error = do { eval { $users->create({username => 'clash-holder@example.invalid', email => 'clash-new@example.invalid'}) }; $@ };
+    is eval { $error->code }, 443, 'a new username cannot be another account email';
+    my $other = $users->create({username => 'clash-other', email => 'clash-other@example.invalid'});
+    $users->create({username => 'clash-case', email => 'clash-case@example.invalid'});
+    $error = do { eval { $other->username('CLASH-CASE@EXAMPLE.INVALID'); $other->update }; $@ };
+    is eval { $error->code }, 443, 'a username change cannot take another account email, in any letter case';
+    $other->discard_changes;
+    $error = do { eval { $other->update({username => 'clash-holder@example.invalid'}) }; $@ };
+    is eval { $error->code }, 443, 'a username change passed to update cannot take another account email';
+    $error = do { eval { $users->create({username => 'clash-new', email => 'clash-holder'}) }; $@ };
+    is eval { $error->code }, 442, 'a new email must be an address, so it cannot be another account username';
+    $error = do { eval { $other->update({email => 'clash-holder'}) }; $@ };
+    is eval { $error->code }, 442, 'an email change must be an address';
+    ok $users->create({username => 'clash-self@example.invalid', email => 'clash-self@example.invalid'}),
+        'one account may use the same text for its own username and email';
+};
+
 $user->delete;
 is $user_api_keys->count, 0, 'API Key cleaned up for user';
 is $user_api_perms->count, 0, 'API Key permission cleaned up for user';
