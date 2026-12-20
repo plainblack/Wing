@@ -291,13 +291,10 @@ post '/account/create' => sub {
         # Without its own cookie the post may come from another site or an old tab, so it must not end the real signup.
         my $owned = defined $cookie && $cookie->value eq $signup;
         $facebook_uid = Wing->cache->get('facebook-signup-'.$signup) if $owned;
-        my $refusal = !defined $facebook_uid ? 'Your Facebook signup expired or was already used. Start the Facebook login again.'
-            : $users->search({facebook_uid => $facebook_uid, permanently_deactivated => 0})->count
-                ? 'That Facebook account is already linked to an account here. Log in with Facebook instead.' : undef;
-        if (defined $refusal) {
+        unless (defined $facebook_uid) {
             end_facebook_signup($signup) if $owned;
             status 400;
-            return display_login({ error_message => $refusal });
+            return display_login({ error_message => 'Your Facebook signup expired or was already used. Start the Facebook login again.' });
         }
     }
     my $form_error = sub {
@@ -319,30 +316,32 @@ post '/account/create' => sub {
         }
     };
     return $form_error->(bleep) if $@;
-    if (defined $facebook_uid) {
-        # Two posts of one form could both pass the checks above, so only the first to claim the token links.
-        my $claimed = eval { Wing->cache->take_authentication_slot('facebook-signup-claim:'.$signup, 1, 60 * 30) };
-        if ($@) {
-            Wing->log->error('Could not claim Facebook signup. Verify the Memcached::Fast configuration and connection.');
-            status 503;
-            return $form_error->('Facebook signup is temporarily unavailable. Please try again.');
-        }
-        unless ($claimed) {
+    return create_user($user) unless defined $facebook_uid;
+    return with_facebook_uid_lock($facebook_uid, sub {
+        if ($users->search({facebook_uid => $facebook_uid, permanently_deactivated => 0})->count) {
+            end_facebook_signup($signup);
             status 400;
-            return display_login({ error_message => 'Your Facebook signup expired or was already used. Start the Facebook login again.' });
+            return display_login({ error_message => 'That Facebook account is already linked to an account here. Log in with Facebook instead.' });
         }
         end_facebook_signup($signup);
         $user->facebook_uid($facebook_uid);
-    }
-    # Username and email uniqueness is checked on insert.
+        return create_user($user, sub {
+            $signup = start_facebook_signup($facebook_uid);
+            return $form_error->(shift);
+        });
+    });
+};
+
+# Username and email uniqueness is checked on insert, so a taken one goes back to the form.
+sub create_user {
+    my ($user, $form_error) = @_;
     unless (eval { $user->insert; 1 }) {
         die $@ unless kiss 443;
         my $message = bleep;
-        $signup = start_facebook_signup($facebook_uid) if defined $facebook_uid;
-        return $form_error->($message);
+        return $form_error ? $form_error->($message) : display_login({ error_message => $message });
     }
     return login($user);
-};
+}
 
 get '/account/reset-password' => sub {
     template 'account/reset-password';
@@ -588,6 +587,11 @@ get '/account/facebook/postback' => sub {
     ouch 401, 'Could not authenticate your Facebook account.'
         unless ref $fbuser eq 'HASH' && !ref $fbuser->{id} && ($fbuser->{id} // '') =~ m/\A[0-9]+\z/;
 
+    return with_facebook_uid_lock($fbuser->{id}, sub { facebook_login($user, $fbuser) });
+};
+
+sub facebook_login {
+    my ($user, $fbuser) = @_;
     my $users = site_db()->resultset('User');
     my $holders = $users->search({facebook_uid => $fbuser->{id}});
     if (defined $user) {
@@ -629,7 +633,7 @@ get '/account/facebook/postback' => sub {
     $user->username($username);
     $user->insert;
     return login($user);
-};
+}
 
 get '/account/profile/:id' => sub {
     my $current_user = eval{get_user_by_session_id()};
@@ -667,6 +671,23 @@ sub set_facebook_cookie {
     my ($name, $value, $expires, $path) = @_;
     set_cookie $name => $value, expires => $expires, http_only => 1, same_site => 'Lax',
         secure => facebook_postback()->scheme eq 'https', path => $path;
+}
+
+# facebook_uid is not unique in the schema, so requests that read and then set who holds an id take turns.
+sub with_facebook_uid_lock {
+    my ($facebook_uid, $code) = @_;
+    my $lock = 'facebook-uid:'.$facebook_uid;
+    my $locked = eval { Wing->cache->take_authentication_slot($lock, 1, 60) };
+    if ($@) {
+        Wing->log->error('Could not lock a Facebook id. Verify the Memcached::Fast configuration and connection.');
+        ouch 503, 'Facebook login is temporarily unavailable. Please try again.';
+    }
+    ouch 409, 'Another Facebook login or signup for this Facebook account is in progress. Try again in a moment.' unless $locked;
+    my $result = eval { $code->() };
+    my $error = $@;
+    Wing->cache->release_authentication_slot($lock);
+    die $error if $error;
+    return $result;
 }
 
 sub start_facebook_signup {

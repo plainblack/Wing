@@ -259,6 +259,10 @@ my $_cachelog_skip = $_config->get('cachelog_skip') // [];
         }
         die "Wing could not update an authentication limit in Memcached. Check the cache connection.\n";
     }
+    sub release_authentication_slot {
+        my ($self, $scope) = @_;
+        return $self->{chi}->memd->delete('wing-authentication:'.sha256_hex(Encode::encode_utf8($scope)));
+    }
     sub flush {
         my $self = shift;
         if (ref($self->{chi}) =~ m/Memcached::Fast/) {
