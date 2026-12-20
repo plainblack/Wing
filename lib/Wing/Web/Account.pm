@@ -630,7 +630,11 @@ sub facebook_login {
     $user->real_name($fbuser->{name});
     $user->email($email);
     $user->username($username);
-    $user->insert;
+    unless (eval { $user->insert; 1 }) {
+        die $@ unless kiss 443;
+        status 443;
+        return display_login({ error_message => bleep });
+    }
     return login($user);
 }
 

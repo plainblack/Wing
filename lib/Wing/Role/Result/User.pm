@@ -8,6 +8,7 @@ use Encode ();
 use DateTime;
 use Data::GUID;
 use Ouch;
+use Email::Address::XS;
 use Moose::Role;
 use Crypt::PRNG ();
 use URI::Escape ();
@@ -708,16 +709,20 @@ sub generate_password_reset_code {
     return $code;
 }
 
-# Login and password reset check email before username, so a username must not be another account's email.
+# Login and password reset look a typed login up in both columns, so the text must name one account.
 sub check_login_columns {
-    my ($self, %columns) = @_;
-    my ($username, $email) = @columns{qw(username email)};
-    ouch(442, "The email $email is not an email address. Enter an address like name\@example.com.", 'email')
-        if defined $email && length $email && $email !~ /\@/;
-    return unless defined $username && length $username;
-    my $others = $self->result_source->resultset->search($self->in_storage ? {id => {'!=' => $self->id}} : {});
-    ouch(443, "The username $username is another account's email address. Choose a different username.", 'username')
-        if $others->search({email => $username})->count;
+    my ($self, %changed) = @_;
+    my ($username, $email) = @changed{qw(username email)};
+    if (defined $email && length $email) {
+        ouch(442, "The email $email is not a valid email address. Enter an address like name\@example.com.", 'email')
+            unless Email::Address::XS->parse_bare_address($email)->is_valid;
+        my $others = $self->result_source->resultset->search($self->in_storage ? {id => {'!=' => $self->id}} : {});
+        ouch(443, "The email $email is not available. Choose a different email address.", 'email')
+            if $others->search({username => $email})->count;
+    }
+    my $own_email = exists $changed{email} ? $email : $self->get_column('email');
+    ouch(442, "The username $username cannot contain \@ unless it is your own email address. Choose a username without \@.", 'username')
+        if defined $username && $username =~ /\@/ && lc $username ne lc($own_email // '');
 }
 
 before insert => sub {

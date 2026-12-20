@@ -49,24 +49,29 @@ my $copy = ref($user)->user_from_json(Wing->db, $json);
 is $copy->id, $user->id, 'user_from_json rebuilds the user';
 ok $copy->in_storage, 'user_from_json marks the user as stored';
 
-subtest 'a username cannot be another account email, and an email must be an address' => sub {
+subtest 'a username and an email can each name only one account' => sub {
     my $users = Wing->db->resultset('User');
-    my $holder = $users->create({username => 'clash-holder', email => 'clash-holder@example.invalid'});
-    my $error = do { eval { $users->create({username => 'clash-holder@example.invalid', email => 'clash-new@example.invalid'}) }; $@ };
-    is eval { $error->code }, 443, 'a new username cannot be another account email';
+    my $error_code = sub { my $code = shift; return undef if eval { $code->(); 1 }; my $error = $@; return eval { $error->code } };
+    $users->create({username => 'clash-holder', email => 'clash-holder@example.invalid'});
+    is $error_code->(sub { $users->create({username => 'clash-holder@example.invalid', email => 'clash-new@example.invalid'}) }), 442,
+        'a new username cannot be an address other than the account email';
     my $other = $users->create({username => 'clash-other', email => 'clash-other@example.invalid'});
-    $users->create({username => 'clash-case', email => 'clash-case@example.invalid'});
-    $error = do { eval { $other->username('CLASH-CASE@EXAMPLE.INVALID'); $other->update }; $@ };
-    is eval { $error->code }, 443, 'a username change cannot take another account email, in any letter case';
+    is $error_code->(sub { $other->username('someone@example.invalid'); $other->update }), 442,
+        'a username change cannot be an address other than the account email';
     $other->discard_changes;
-    $error = do { eval { $other->update({username => 'clash-holder@example.invalid'}) }; $@ };
-    is eval { $error->code }, 443, 'a username change passed to update cannot take another account email';
-    $error = do { eval { $users->create({username => 'clash-new', email => 'clash-holder'}) }; $@ };
-    is eval { $error->code }, 442, 'a new email must be an address, so it cannot be another account username';
-    $error = do { eval { $other->update({email => 'clash-holder'}) }; $@ };
-    is eval { $error->code }, 442, 'an email change must be an address';
+    is $error_code->(sub { $other->update({username => 'someone@example.invalid'}) }), 442,
+        'a username change passed to update cannot be an address other than the account email';
+    is $error_code->(sub { $users->create({username => 'clash-new', email => 'clash-holder'}) }), 442, 'a new email must be an address';
+    is $error_code->(sub { $other->update({email => 'no-domain@'}) }), 442, 'an email change must be a whole address';
+    my $legacy = $users->create({username => 'clash-legacy', email => 'clash-legacy@example.invalid'});
+    # Older accounts may still have an address as a username, so this writes one straight to the table.
+    $users->search({id => $legacy->id})->update({username => 'legacy-name@example.invalid'});
+    is $error_code->(sub { $users->create({username => 'clash-new', email => 'legacy-name@example.invalid'}) }), 443,
+        'a new email cannot be another account username';
+    is $error_code->(sub { $other->update({email => 'LEGACY-NAME@example.invalid'}) }), 443,
+        'an email change cannot take another account username, in any letter case';
     ok $users->create({username => 'clash-self@example.invalid', email => 'clash-self@example.invalid'}),
-        'one account may use the same text for its own username and email';
+        'one account may use its own email as its username';
 };
 
 $user->delete;

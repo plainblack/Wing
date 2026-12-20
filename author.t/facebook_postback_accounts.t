@@ -34,7 +34,9 @@ my $deactivated = $users->create({username => 'fb-gone', email => 'fb-gone@examp
 my $local = $users->create({username => 'fb-local', email => 'fb-local@example.invalid', admin => 1});
 $users->create({username => 'fb-twin-'.$_, email => 'fb-twin-'.$_.'@example.invalid', facebook_uid => '4004'}) for 1, 2;
 $users->create({username => 'fb-old', email => 'fb-old@example.invalid', facebook_uid => '6006', permanently_deactivated => 1});
-my $squatter = $users->create({username => 'fb-new@example.invalid', email => 'fb-squatter@example.invalid'});
+my $squatter = $users->create({username => 'fb-squatter', email => 'fb-squatter@example.invalid'});
+# Accounts now refuse an address as a username unless it is their own email, so this writes older data straight to the table.
+$users->search({id => $squatter->id})->update({username => 'fb-new@example.invalid'});
 
 sub fresh { $users->find(shift->id) }
 
@@ -109,7 +111,12 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         'Facebook login works when the Facebook email belongs to another account';
     is fresh($holder)->email, 'fb-holder@example.invalid', 'Facebook login keeps the user\'s own email';
 
-    for my $email ('fb-short@example.invalid', 'fb-new@example.invalid', 'a-facebook-email-longer-than-thirty@example.invalid') {
+    my $taken_username = $callback->({id => '70070070070070071', email => 'fb-new@example.invalid'});
+    is $taken_username->code, 443, 'a new Facebook user whose email is another account username is refused';
+    like $taken_username->content, qr/The email fb-new\@example\.invalid is not available/, 'the refusal says the email is not available';
+    is $users->search({facebook_uid => '70070070070070071'})->count, 0, 'no account is made for an email that is another account username';
+
+    for my $email ('fb-short@example.invalid', 'a-facebook-email-longer-than-thirty@example.invalid') {
         my $signup = $callback->({id => '70070070070070070', email => $email});
         my $created = $users->search({facebook_uid => '70070070070070070'})->single;
         ok $created, "a new Facebook user whose email $email cannot be a username gets a linked account";
