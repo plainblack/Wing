@@ -1,7 +1,4 @@
 <form action="/account/create" method="POST" enctype="multipart/form-data">
-    [% IF facebook.id %]
-        <input type="hidden" name="facebook_uid" value="[% facebook.id %]">
-    [% END %]
     [% IF params.redirect_after %]
         <input type="hidden" name="redirect_after" value="[% params.redirect_after %]">
     [% END %]

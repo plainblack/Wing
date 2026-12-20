@@ -200,7 +200,7 @@ my $_cachelog_skip = $_config->get('cachelog_skip') // [];
         my ($self, $action, $key, $value) = @_;
         return unless defined $_cachelog;
         # These keys or values hold reset and confirmation tokens, session ids, password hashes or SSO tokens.
-        return if $key =~ /\A(?:password_reset|2factor-|session-|user-data-|sso)|_is_human\z/;
+        return if $key =~ /\A(?:password_reset|2factor-|session-|user-data-|sso|facebook-signup-)|_is_human\z/;
         return if grep { index($key, $_) == 0 } @$_cachelog_skip;
         my $out = $value;
         if (ref $out eq 'HASH' || ref $out eq 'ARRAY') {

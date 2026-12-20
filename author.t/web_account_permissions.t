@@ -120,7 +120,9 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
             local Wing->config->config->{facebook}{secret};
             is $request->(GET 'http://localhost/account/facebook')->code, 404, 'Facebook login is unavailable without its app secret';
         }
-        my $site = 'session_id='.$user->start_session({sso => 0})->id;
+        my $site_session = $user->start_session({sso => 0});
+        $user->mark_secondary_auth_verified($site_session);
+        my $site = 'session_id='.$site_session->id;
         for my $forged (
             ['missing cookie', '&state='.$state, $site],
             ['missing state', '', "$site; facebook_state=$state"],

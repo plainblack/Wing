@@ -17,8 +17,11 @@ set engines => {template_toolkit => {start_tag => '[%', end_tag => '%]'}};
 set template => 'template_toolkit';
 
 local Wing->config->config->{facebook} = {app_id => 'accounts-app', secret => 'accounts-secret', postback => 'http://localhost/account/facebook/postback'};
-# Facebook is the external boundary; sessions, routing and account changes remain real.
-no warnings 'redefine';
+local Wing->config->config->{mkits} = "$ENV{WING_HOME}/var/init/var/mkits/";
+local Wing->config->config->{smtp} = {host => 'smtp.example.invalid'};
+# Facebook and the mail server are the external boundaries; sessions, routing and account changes remain real.
+no warnings qw(redefine once);
+local *Email::Sender::Simple::send = sub { 1 };
 my $facebook_user;
 local *Facebook::OpenGraph::get_user_token_by_code = sub { return {access_token => 'accounts-token'} };
 local *Facebook::OpenGraph::fetch = sub { return $facebook_user };
@@ -49,7 +52,22 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         return $request->(GET "http://localhost/account/facebook/postback?code=accounts-code&state=$state",
             Cookie => join '; ', grep defined, $cookie, "facebook_state=$state");
     };
-    my $as_linker = 'session_id='.$linker->start_session({sso => 0})->id;
+    my $verified_session = sub {
+        my ($user) = @_;
+        my $session = $user->start_session({sso => 0});
+        $user->mark_secondary_auth_verified($session);
+        return 'session_id='.$session->id;
+    };
+
+    my $unverified = 'session_id='.$linker->start_session({sso => 0})->id;
+    like $request->(GET 'http://localhost/account/facebook', Cookie => $unverified)->header('Location'),
+        qr{/account/verify/secondary/auth\?.*redirect=%2Faccount%2Ffacebook}, 'starting to link Facebook from an unconfirmed session asks for the emailed check first';
+    my $skipped = $callback->({id => '3003', email => 'fb-other@example.invalid'}, $unverified);
+    like $skipped->header('Location'), qr{/account/verify/secondary/auth\?.*redirect=%2Faccount%2Ffacebook},
+        'a Facebook callback for an unconfirmed session asks for the emailed check and returns to the start of linking';
+    is fresh($linker)->facebook_uid, undef, 'an unconfirmed session cannot link a Facebook account';
+
+    my $as_linker = $verified_session->($linker);
 
     my $taken = $callback->({id => '1001', email => 'fb-holder@example.invalid'}, $as_linker);
     is $taken->code, 443, 'linking a Facebook account another user holds is refused';
@@ -59,6 +77,8 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     my $linked = $callback->({id => '3003', email => 'fb-other@example.invalid'}, $as_linker);
     is $linked->code, 302, 'a user can link a Facebook account nobody holds';
     is session_user_id($linked), $linker->id, 'linking keeps the session user logged in';
+    my ($linked_session) = ($linked->header('Set-Cookie') // '') =~ m/(session_id=[^;]+)/;
+    is $request->(GET 'http://localhost/account', Cookie => $linked_session)->code, 200, 'the session made by linking needs no second emailed check';
     is fresh($linker)->facebook_uid, '3003', 'linking stores the Facebook id on the session user';
     is fresh($linker)->email, 'fb-linker@example.invalid', 'linking keeps the user\'s own email';
     is session_user_id($callback->({id => '3003'}, $as_linker)), $linker->id, 'a user can link the same Facebook account again';
@@ -77,7 +97,7 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     is $twins->code, 443, 'Facebook login is refused when several accounts hold the Facebook id';
     is session_user_id($twins), undef, 'an ambiguous Facebook login logs in to no account';
 
-    my $as_new_owner = 'session_id='.$squatter->start_session({sso => 0})->id;
+    my $as_new_owner = $verified_session->($squatter);
     is session_user_id($callback->({id => '6006'}, $as_new_owner)), $squatter->id,
         'a user can link a Facebook id only a permanently deactivated account holds';
     is session_user_id($callback->({id => '6006'})), $squatter->id, 'Facebook login skips the deactivated holder';
@@ -101,6 +121,30 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         is $callback->({id => '8008', email => $email})->code, 200, 'a Facebook answer without a usable email gets the finish-signup form';
         is $users->search({facebook_uid => '8008'})->count, 0, 'no account is made from a Facebook answer without a usable email';
     }
+
+    my $finish_signup = sub {
+        my ($signup, %fields) = @_;
+        return $request->(POST 'http://localhost/account/create', Cookie => $signup,
+            Content => [username => 'fb-finished', email => 'fb-finished@example.invalid', password1 => 'secret-pass', password2 => 'secret-pass', facebook_uid => '9999', %fields]);
+    };
+    my ($signup) = ($callback->({id => '9009', name => 'No Email'})->header('Set-Cookie') // '') =~ m/(facebook_signup=[^;]+)/;
+    ok $signup, 'the finish-signup form remembers the Facebook account in a cookie';
+    like $finish_signup->($signup, password2 => 'other-pass')->content, qr/do not match/, 'a finish-signup form error is shown';
+    is $users->search({username => 'fb-finished'})->count, 0, 'a finish-signup form error makes no account';
+    my $finished = $finish_signup->($signup);
+    my $made = $users->search({username => 'fb-finished'})->single;
+    is $made && $made->facebook_uid, '9009', 'finishing signup after a form error links the account to the Facebook id, not a posted one';
+    like $finished->header('Set-Cookie') // '', qr/facebook_signup=;.*expires=/i, 'finishing signup expires the Facebook signup cookie';
+    is session_user_id($callback->({id => '9009'})), $made && $made->id, 'the account made by finishing signup logs in with Facebook';
+    my $again = $finish_signup->($signup, username => 'fb-finished-again', email => 'fb-finished-again@example.invalid');
+    is $again->code, 400, 'a used Facebook signup cookie is refused';
+    like $again->content, qr/Start the Facebook login again/, 'the refusal says to start Facebook login again';
+    is $users->search({username => 'fb-finished-again'})->count, 0, 'a used Facebook signup cookie makes no account';
+
+    my ($taken_signup) = ($callback->({id => '9119'})->header('Set-Cookie') // '') =~ m/(facebook_signup=[^;]+)/;
+    $users->create({username => 'fb-late', email => 'fb-late@example.invalid', facebook_uid => '9119'});
+    $finish_signup->($taken_signup, username => 'fb-second', email => 'fb-second@example.invalid');
+    is $users->search({username => 'fb-second'})->count, 0, 'finishing signup is refused when another account linked the Facebook id meanwhile';
 
     for my $answer (['1001'], 'not a hash') {
         is $callback->($answer)->code, 401, 'a Facebook answer that is not an object is refused';

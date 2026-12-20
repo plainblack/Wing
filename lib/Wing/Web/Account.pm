@@ -281,13 +281,27 @@ post '/account' => sub {
 post '/account/create' => sub {
     refuse_foreign_sso();
     my %params = params;
-    my $user = site_db()->resultset('User')->new({});
+    my $users = site_db()->resultset('User');
+    my $user = $users->new({});
+    my $signup = cookies->{facebook_signup};
+    my $signup_key = defined $signup && length $signup->value ? 'facebook-signup-'.$signup->value : undef;
+    my $facebook_uid = defined $signup_key ? Wing->cache->get($signup_key) : undef;
+    if (defined $signup_key && !defined $facebook_uid) {
+        set_facebook_cookie(facebook_signup => '', '-1d', '/account/create');
+        status 400;
+        return display_login({ error_message => 'Your Facebook signup expired or was already used. Start the Facebook login again.' });
+    }
     eval {
         if (Wing->config->get('captcha/on_create_account')) {
             Wing::Captcha::verify($params{_captcha_key},$params{_captcha_answer});
         }
         $user->verify_creation_params(\%params, $user);
         $user->verify_posted_params(\%params, $user);
+        if (defined $facebook_uid) {
+            ouch 443, 'That Facebook account is already linked to an account here. Log in with Facebook instead.'
+                if $users->search({facebook_uid => $facebook_uid, permanently_deactivated => 0})->count;
+            $user->facebook_uid($facebook_uid);
+        }
         if (params->{password1} eq params->{password2}) {
             $user->encrypt_and_set_password(params->{password1});
         }
@@ -299,6 +313,10 @@ post '/account/create' => sub {
         return display_login({ error_message => bleep });
     }
     $user->insert;
+    if (defined $facebook_uid) {
+        Wing->cache->remove($signup_key);
+        set_facebook_cookie(facebook_signup => '', '-1d', '/account/create');
+    }
     return login($user);
 };
 
@@ -506,12 +524,15 @@ get '/account/facebook' => sub {
         $start->query(request->env->{QUERY_STRING} || undef);
         return redirect $start->as_string;
     }
+    my $session = refuse_sso(get_session());
+    return secondary_auth_challenge($session->user, '/account/facebook')
+        if defined $session && !$session->user->has_secondary_auth_token($session);
     my $redirect_after = Wing::Dancer::local_redirect_path(params->{redirect_after}, '');
     if ($redirect_after) {
         set_cookie redirect_after  => $redirect_after;
     }
     my $state = Crypt::PRNG::random_string(36);
-    set_facebook_state($state, '+1h');
+    set_facebook_cookie(facebook_state => $state, '+1h', facebook_postback()->path);
     redirect facebook()->auth_uri(+{
         scope    => [qw/email/],
         state    => $state,
@@ -526,12 +547,15 @@ get '/account/facebook/postback' => sub {
     my $state = cookies->{facebook_state};
     ouch 400, 'This Facebook login was not started in this browser, or it expired. Start the Facebook login again.'
         unless defined $state && length $state->value && !ref param('state') && (param('state') // '') eq $state->value;
-    set_facebook_state('', '-1d');
+    set_facebook_cookie(facebook_state => '', '-1d', facebook_postback()->path);
     var facebook_state_expiry => cookies->{facebook_state};
     unless (defined param('code') && !ref param('code') && length param('code')) {
         status 401;
         return display_login({ error_message => 'Facebook login was cancelled or failed. Start the Facebook login again.' });
     }
+    # The code and state are single-use, so the emailed check returns to the start of linking, not here.
+    return secondary_auth_challenge($user, '/account/facebook')
+        if defined $user && !$user->has_secondary_auth_token($session);
     my $fb = facebook();
     my $token_ref = $fb->get_user_token_by_code(param('code'));
     $fb->set_access_token($token_ref->{access_token});
@@ -548,7 +572,9 @@ get '/account/facebook/postback' => sub {
             if $holders->search({id => {'!=' => $user->id}, permanently_deactivated => 0})->count;
         $user->facebook_uid($fbuser->{id});
         $user->update;
-        return login($user);
+        my $response = login($user);
+        $user->mark_secondary_auth_verified(cookies->{session_id}->value);
+        return $response;
     }
 
     # facebook_uid is not unique in the schema, so an id held by several accounts cannot say which one to log in to.
@@ -560,9 +586,14 @@ get '/account/facebook/postback' => sub {
         return login($user);
     }
     my $email = $fbuser->{email};
-    return template 'account/finish_facebook', add_captcha_to_vars({ facebook => $fbuser })
-        unless defined $email && !ref $email && length $email <= $users->result_source->column_info('email')->{size}
-            && Email::Address::XS->parse_bare_address($email)->is_valid;
+    unless (defined $email && !ref $email && length $email <= $users->result_source->column_info('email')->{size}
+            && Email::Address::XS->parse_bare_address($email)->is_valid) {
+        # A hidden form field could be forged, so the verified id waits in the cache for POST /account/create.
+        my $signup = Crypt::PRNG::random_string(36);
+        Wing->cache->set('facebook-signup-'.$signup, $fbuser->{id}, 60 * 30);
+        set_facebook_cookie(facebook_signup => $signup, '+30m', '/account/create');
+        return template 'account/finish_facebook', add_captcha_to_vars({ facebook => $fbuser });
+    }
     if ($users->search({email => $email})->count) {
         status 443;
         return display_login({ error_message => 'An account here already uses your Facebook email. Log in with your password, or set one at /account/reset-password if you have none, then connect Facebook at /account/facebook.' });
@@ -611,11 +642,10 @@ sub facebook_postback {
     return $postback;
 }
 
-sub set_facebook_state {
-    my ($state, $expires) = @_;
-    my $postback = facebook_postback();
-    set_cookie facebook_state => $state, expires => $expires, http_only => 1, same_site => 'Lax',
-        secure => $postback->scheme eq 'https', path => $postback->path;
+sub set_facebook_cookie {
+    my ($name, $value, $expires, $path) = @_;
+    set_cookie $name => $value, expires => $expires, http_only => 1, same_site => 'Lax',
+        secure => facebook_postback()->scheme eq 'https', path => $path;
 }
 
 sub facebook {
