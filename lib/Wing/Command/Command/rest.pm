@@ -63,8 +63,10 @@ sub command {
 
 sub execute {
     my ($self, $opt, $args) = @_;
-    system($self->command($opt)) == 0
-        or die "wing rest: start_server failed; its error is above. If port 5000 is in use but there is no PID file, stop the process holding the port (lsof -nP -iTCP:5000 -sTCP:LISTEN), then run wing rest --start.\n";
+    my $message = 'wing rest: start_server failed; its error is above. If port 5000 is in use but there is no PID file, stop the process holding the port (lsof -nP -iTCP:5000 -sTCP:LISTEN), then run wing rest --start.';
+    # Replace the wing Perl process before start_server runs while keeping the failure message.
+    exec '/bin/sh', '-c', 'msg=$1; shift; "$@" && exit 0; status=$?; printf "%s\n" "$msg" >&2; exit "$status"', 'wing rest', $message, $self->command($opt)
+        or die "wing rest: could not run /bin/sh: $!\n";
 }
 
 1;
