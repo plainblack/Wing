@@ -3,6 +3,7 @@ package Wing::Web::Account;
 use Dancer ':syntax';
 use Wing::Perl;
 use Ouch;
+use Scalar::Util qw(blessed);
 use Wing;
 use Wing::Web;
 use Wing::SSO;
@@ -34,7 +35,9 @@ sub refuse_sso {
 }
 
 sub display_login {
-    return template 'account/login', add_captcha_to_vars(shift);
+    my $vars = shift || {};
+    $vars->{error_form} //= 'login' if defined $vars->{error_message};
+    return template 'account/login', add_captcha_to_vars($vars);
 }
 
 get '/login' => sub {
@@ -82,8 +85,8 @@ post '/login' => sub {
     refuse_foreign_sso();
     my $username = string_param('login');
     my $password = string_param('password');
-    return display_login({ error_message => 'You must specify a username or email address.'}) unless defined $username && length $username;
-    return display_login({ error_message => 'You must specify a password.'}) unless defined $password && length $password;
+    return display_login({ error_field => 'login', error_message => 'You must specify a username or email address.' }) unless defined $username && length $username;
+    return display_login({ error_field => 'password', error_message => 'You must specify a password.' }) unless defined $password && length $password;
     my $user = Wing::Password::find_user_by_login(site_db()->resultset('User'), $username);
     my @syncable_fields = qw/username email real_name use_as_display_name/;
     if (vars->{is_tenant} && Wing->config->get('tenants/sso_key')) {
@@ -295,9 +298,14 @@ post '/account/create' => sub {
         }
     }
     my $form_error = sub {
-        my ($message) = @_;
-        return display_login({ error_message => $message }) unless defined $facebook_uid;
-        return template 'account/finish_facebook', add_captcha_to_vars({ error_message => $message, facebook_signup => $signup });
+        my ($error) = @_;
+        die $error unless blessed($error) && $error->isa('Ouch');
+        my $vars = { error_message => $error->message, error_form => 'create' };
+        my $field = $error->data;
+        $vars->{error_field} = $field if defined $field && !ref $field;
+        return display_login($vars) unless defined $facebook_uid;
+        $vars->{facebook_signup} = $signup;
+        return template 'account/finish_facebook', add_captcha_to_vars($vars);
     };
     eval {
         if (Wing->config->get('captcha/on_create_account')) {
@@ -305,18 +313,27 @@ post '/account/create' => sub {
         }
         $user->verify_creation_params(\%params, $user);
         $user->verify_posted_params(\%params, $user);
-        if (params->{password1} eq params->{password2}) {
-            $user->encrypt_and_set_password(params->{password1});
-        }
-        else {
-            ouch 442, 'The passwords you typed do not match.', 'password';
-        }
+        my $password = string_param('password1');
+        ouch 441, 'You must specify a password.', 'password1' unless defined $password && length $password;
+        ouch 442, 'The passwords you typed do not match.', 'password2' unless $password eq string_param('password2');
+        $user->encrypt_and_set_password($password);
     };
-    return $form_error->(bleep) if $@;
-    unless (defined $facebook_uid) {
-        $user->insert;
+    return $form_error->($@) if $@;
+    my $create = sub {
+        unless (eval { $user->insert; 1 }) {
+            die $@ unless kiss(442) || kiss(443);
+            my $error = $@;
+            if (defined $facebook_uid) {
+                $signup = start_facebook_signup($facebook_uid);
+            }
+            else {
+                status $error->code;
+            }
+            return $form_error->($error);
+        }
         return login($user);
-    }
+    };
+    return $create->() unless defined $facebook_uid;
     return with_facebook_uid_lock($facebook_uid, sub {
         # Another post of this form may have used the token while this one waited.
         unless ((Wing->cache->get('facebook-signup-'.$signup) // '') eq $facebook_uid) {
@@ -331,14 +348,7 @@ post '/account/create' => sub {
         }
         end_facebook_signup($signup);
         $user->facebook_uid($facebook_uid);
-        # Username and email are checked on insert, so a taken or invalid one goes back to the form with a new token.
-        unless (eval { $user->insert; 1 }) {
-            die $@ unless kiss(442) || kiss(443);
-            my $message = bleep;
-            $signup = start_facebook_signup($facebook_uid);
-            return $form_error->($message);
-        }
-        return login($user);
+        return $create->();
     });
 };
 

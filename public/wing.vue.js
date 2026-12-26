@@ -1636,7 +1636,7 @@ Vue.component("wing-pagination", {
                 <b-pagination size="md" @change="change_page()" :total-rows="list.paging.total_items" v-model="list.paging.page_number" limit="10" last-number first-number :per-page="list.paging.items_per_page"></b-pagination>
             </b-col>
             <b-col cols="5" sm="4" lg="3">
-                <b-form-select id="items_per_page" @change="list.search_fast()" v-model="list.paging.items_per_page" :options="list.items_per_page_options" class="mb-3" />
+                <b-form-select aria-label="Items per page" @change="list.search_fast()" v-model="list.paging.items_per_page" :options="list.items_per_page_options" class="mb-3" />
             </b-col>
         </b-row></template>`,
   props: {
@@ -1782,7 +1782,11 @@ Vue.component("comments", {
  */
 
 Vue.component("toggle", {
-  template: `<span><span ref="toggle" :id="id" class="far toggle" v-bind:class="{'fa-toggle-on': output, 'fa-toggle-off': !output, 'text-primary': output, 'text-muted': !output}" @click="handle()" style="font-size: 170%"></span> <label @click="handle()" style="vertical-align: middle" :for="id"><slot></slot></label></span>`,
+  template: `<button type="button" role="switch" :id="id" :aria-checked="value ? 'true' : 'false'"
+      class="border-0 bg-transparent p-0" style="color: inherit" @click="handle">
+      <span aria-hidden="true" class="far toggle" :class="value ? 'fa-toggle-on text-primary' : 'fa-toggle-off text-muted'" style="font-size: 170%"></span>
+      <span style="vertical-align: middle"><slot></slot></span>
+    </button>`,
   props: {
     value: { required: 1 },
     id: {
@@ -1791,20 +1795,11 @@ Vue.component("toggle", {
       },
     },
   },
-  data() {
-    return {
-      output: this.value,
-    };
-  },
   methods: {
-    handle(e) {
-      if (typeof this.output === "boolean") {
-        this.output = !this.output;
-      } else {
-        this.output = this.output ? 0 : 1;
-      }
-      this.$emit("input", this.output);
-      this.$emit("change", this.output);
+    handle() {
+      const next = typeof this.value === "boolean" ? !this.value : Number(!this.value);
+      this.$emit("input", next);
+      this.$emit("change", next);
     },
   },
 });
