@@ -1,5 +1,5 @@
 [% IF error_message %]
-<div class="alert alert-warning">[% error_message %]</div>
+<div class="alert alert-warning">[% error_message FILTER html %]</div>
 [% END %]
 <form action="/login" method="POST" enctype="multipart/form-data">
     [% redirect_uri = redirect_after || params.redirect_after %]
@@ -7,19 +7,19 @@
         [% redirect_uri = '/account' %]
     [% END %]
     [% IF redirect_uri %]
-        <input type="hidden" name="redirect_after" value="[% redirect_uri %]">
+        <input type="hidden" name="redirect_after" value="[% redirect_uri FILTER html %]">
     [% END %]
     [% IF sso_id || params.sso_id %]
-        <input type="hidden" name="sso_id" value="[% sso_id || params.sso_id %]">
+        <input type="hidden" name="sso_id" value="[% sso_id || params.sso_id FILTER html %]">
     [% END %]
     <h2>Log In</h2>
       <div class="form-group">
         <label for="login">Username or Email Address</label>
-          <input class="form-control" type="text" name="login" value="[% params.login %]" id="login">
+          <input class="form-control" type="text" name="login" value="[% params.login FILTER html %]" id="login">
       </div>
       <div class="form-group">
         <label for="password">Password</label>
-          <input class="form-control" type="password" name="password" value="[% params.password %]" id="password">
+          <input class="form-control" type="password" name="password" id="password">
       </div>
       <div class="form-group">
            <button class="btn btn-primary">Login</button> <a href="/account/reset-password" class="btn btn-link">I forgot my password.</a>
@@ -27,4 +27,4 @@
 
 </form>
 <hr>
-<p><a href="/account/facebook?redirect_after=[% redirect_after || params.redirect_after %]" class="btn btn-secondary"><i class="fab fa-facebook"></i> Connect Using Facebook</a></p>
+<p><a href="/account/facebook?redirect_after=[% redirect_after || params.redirect_after FILTER uri %]" class="btn btn-secondary"><i class="fab fa-facebook"></i> Connect Using Facebook</a></p>

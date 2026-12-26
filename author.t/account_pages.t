@@ -44,6 +44,20 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
     $check_error->('login', {}, 'login', 'login', 'missing login');
     $check_error->('login', {login => 'unknown'}, 'login', 'password', 'missing login password');
     $check_error->('login', {login => 'unknown', password => 'incorrect'}, 'login', undef, 'invalid credentials');
+    my $signup_error = $request->(POST 'http://localhost/account/create',
+        Content => {%signup, use_as_display_name => 'first & last'});
+    ok $signup_error->content =~ /first &amp; last/, 'signup errors render submitted text as text';
+
+    my $login_error = $request->(POST 'http://localhost/login', Content => {
+        login => 'Jane "J" Smith', password => 'wrong-password', redirect_after => '/find?q=one&sort=two',
+    });
+    my $page = $login_error->content;
+    ok $page =~ /Jane &quot;J&quot; Smith/, 'a quoted login stays in the login field';
+    ok $page !~ /wrong-password/, 'the login page never sends the password back';
+    is scalar(() = $page =~ m{value="/find\?q=one&amp;sort=two"}g), 2, 'both forms escape the return path';
+    my $sso = $request->(GET 'http://localhost/login?sso_id=a%26b')->content;
+    is scalar(() = $sso =~ /value="a&amp;b"/g), 2, 'both forms escape the SSO id';
+    ok $page =~ m{facebook\?redirect_after=%2Ffind%3Fq%3Done%26sort%3Dtwo}, 'the Facebook link encodes the return path as one parameter';
     my $response = $request->(GET 'http://localhost/account', Cookie => 'session_id='.$session->id);
     is $response->code, 200, 'shipped account settings render for a verified site session';
     like $response->content, qr/Account Settings/, 'account settings template rendered';

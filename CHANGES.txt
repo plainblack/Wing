@@ -5,7 +5,7 @@ with respect to new features and compatibility changes.
 ==========================================================
 
 2026-12-25
- * Switches now work with a keyboard and announce their state. The page size menu and newly formatted video embeds have accessible names. Login and signup errors pass error_form (login or create) and error_field when known to the template. Signup rejects empty passwords and shows duplicate username and email errors on the form. Sites with their own templates should refresh wing.vue.js and use the new error fields (#141).
+ * Switches now work with a keyboard and announce their state. The page size menu and newly formatted video embeds have accessible names. Login and signup errors pass error_form (login or create) and error_field when known to the template. Signup rejects empty passwords and shows duplicate username and email errors on the form. The default login and signup templates escape form values and leave passwords blank. Sites with their own templates should refresh wing.vue.js and use the new error fields (#141).
  * Replace the wing Perl process via a /bin/sh exec wrapper before running start_server in wing web and wing rest so restarts do not keep ~300 MB of Perl memory resident while preserving the start_server failure recovery message and non-zero exit status (#142).
 
 2026-12-19
