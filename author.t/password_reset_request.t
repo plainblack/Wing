@@ -54,7 +54,15 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         my $mismatch = $reset->(code => 'abc', password1 => 'mistyped-first', password2 => 'mistyped-second');
         $check->($mismatch, 'password2', 'The passwords you typed do not match.');
         ok $mismatch !~ /mistyped-first|mistyped-second/, 'neither password is returned on a mismatch';
-        $check->($reset->(code => 'abc', password1 => 'same', password2 => 'same'), 'code', 'That is an invalid code.');
+        my $calls = 0;
+        local *Wing::Cache::get = sub { ++$calls; return };
+        local *Wing::Cache::take_authentication_slot = sub { ++$calls; return };
+        local *Wing::Cache::remove = sub { ++$calls };
+        my $prefix = 'a' x 35;
+        for my $code ($prefix, $prefix.'bb', $prefix.'.', $prefix.' ', $prefix."b\n") {
+            $check->($reset->(code => $code, password1 => 'same', password2 => 'same'), 'code', 'That is an invalid code.');
+        }
+        is $calls, 0, 'malformed reset codes never reach the cache';
     };
     subtest 'all accepted identifiers redirect to the same conditional confirmation' => sub {
         for my $login ($user->username, 'reset-missing', 'reset-inactive') {

@@ -18,7 +18,7 @@ sub get {
 
 sub verify {
 	my ($key, $user_answer) = @_;
-	if (!defined $key || ref $key || $key eq '') {
+	if (!defined $key || ref $key || $key !~ m{\A[A-Za-z0-9./]{20}\z}) {
 		ouch 412, 'Captcha expired';
 	}
 	my $cache = Wing->cache;

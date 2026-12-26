@@ -32,6 +32,25 @@ sub expect_ouch {
     });
 }
 
+{
+    my $key = 'Ab9./' x 4;
+    Wing->cache->set('captcha_'.$key, '7', 900);
+    ok Wing::Captcha::verify($key, '7'), 'captcha keys accept letters, digits, dots and slashes';
+}
+
+{
+    no warnings qw(redefine once);
+    my $calls = 0;
+    local *Wing::Cache::get = sub { ++$calls; return };
+    local *Wing::Cache::take_authentication_slot = sub { ++$calls; return };
+    local *Wing::Cache::remove = sub { ++$calls };
+    my $prefix = 'a' x 19;
+    for my $key ($prefix, $prefix.'bb', $prefix.'_', $prefix.' ', $prefix."b\n") {
+        expect_ouch(412, qr/Captcha expired/i, 'malformed key', sub { Wing::Captcha::verify($key, '1') });
+    }
+    is $calls, 0, 'malformed captcha keys never reach the cache';
+}
+
 # Wrong answer consumes the challenge so retrying with the right answer fails
 {
     my $challenge = Wing::Captcha::get();

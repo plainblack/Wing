@@ -409,12 +409,14 @@ post '/account/reset-password-code' => sub {
         return template 'account/reset-password-code', {error_message => 'The passwords you typed do not match.', error_field => 'password2'};
     }
 
+    my $invalid_code = sub {
+        return template 'account/reset-password-code', {error_message => 'That is an invalid code.', error_field => 'code'};
+    };
+    return $invalid_code->() unless $code =~ /\A[A-Za-z0-9]{36}\z/;
     my $cache = Wing->cache;
     my $cache_key = Wing::Password::reset_code_cache_key($code);
     my $user_id = $cache->get($cache_key);
-    unless ($user_id) {
-        return template 'account/reset-password-code', {error_message => 'That is an invalid code.', error_field => 'code'};
-    }
+    return $invalid_code->() unless $user_id;
     my $user = site_db()->resultset('User')->find($user_id);
     unless (defined $user) {
         $cache->remove($cache_key);
@@ -431,9 +433,7 @@ post '/account/reset-password-code' => sub {
         Wing->log->error('Could not claim password reset code. Verify the Memcached::Fast configuration and connection.');
         return reset_request_error(503, 'Password reset is temporarily unavailable. Please try again.');
     }
-    unless ($claimed) {
-        return template 'account/reset-password-code', {error_message => 'That is an invalid code.', error_field => 'code'};
-    }
+    return $invalid_code->() unless $claimed;
     $cache->remove($cache_key);
     # Secondary auth verification is now scoped per session (2factor-verified-<user_id>-<session_id>),
     # so the new session started by login($user) below is unverified. Also clear any legacy user-wide
