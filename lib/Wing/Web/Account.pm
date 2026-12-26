@@ -365,7 +365,7 @@ sub reset_request_error {
 
 post '/account/reset-password' => sub {
     my $login = string_param('login');
-    return template 'account/reset-password', {error_message => 'You must supply an email address or username.'}
+    return template 'account/reset-password', {error_message => 'You must supply an email address or username.', error_field => 'login'}
         unless defined $login && length $login;
     return reset_request_error(400, 'Enter a valid email address or username.')
         if length($login) > 255 || $login =~ /[\x00-\x1f\x7f]/;
@@ -403,17 +403,17 @@ post '/account/reset-password-code' => sub {
     my $code = string_param('code');
     my $password1 = string_param('password1');
     my $password2 = string_param('password2');
-    return template 'account/reset-password-code', {error_message => 'You must supply a reset code.'} unless defined $code && length $code;
-    return template 'account/reset-password-code', {error_message => 'You must supply a new password.'} unless defined $password1 && length $password1;
+    return template 'account/reset-password-code', {error_message => 'You must supply a reset code.', error_field => 'code'} unless defined $code && length $code;
+    return template 'account/reset-password-code', {error_message => 'You must supply a new password.', error_field => 'password1'} unless defined $password1 && length $password1;
     if (!defined $password2 || $password1 ne $password2) {
-        return template 'account/reset-password-code', {error_message => 'The passwords you typed do not match.'};
+        return template 'account/reset-password-code', {error_message => 'The passwords you typed do not match.', error_field => 'password2'};
     }
 
     my $cache = Wing->cache;
     my $cache_key = Wing::Password::reset_code_cache_key($code);
     my $user_id = $cache->get($cache_key);
     unless ($user_id) {
-        return template 'account/reset-password-code', {error_message => 'That is an invalid code.'};
+        return template 'account/reset-password-code', {error_message => 'That is an invalid code.', error_field => 'code'};
     }
     my $user = site_db()->resultset('User')->find($user_id);
     unless (defined $user) {
@@ -432,7 +432,7 @@ post '/account/reset-password-code' => sub {
         return reset_request_error(503, 'Password reset is temporarily unavailable. Please try again.');
     }
     unless ($claimed) {
-        return template 'account/reset-password-code', {error_message => 'That is an invalid code.'};
+        return template 'account/reset-password-code', {error_message => 'That is an invalid code.', error_field => 'code'};
     }
     $cache->remove($cache_key);
     # Secondary auth verification is now scoped per session (2factor-verified-<user_id>-<session_id>),

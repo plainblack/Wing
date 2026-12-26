@@ -32,6 +32,30 @@ test_psgi(Dancer::Handler->get_handler->psgi_app, sub {
         my ($login, $ip) = @_;
         return $request->(POST 'http://localhost/account/reset-password', 'X-Real-IP' => $ip, Content => [login => $login]);
     };
+    subtest 'reset forms keep quoted values inside their fields' => sub {
+        my $login = $request->(GET 'http://localhost/account/reset-password?login=Jane%20%22J%22')->content;
+        ok $login =~ /value="Jane &quot;J&quot;"/, 'quoted login stays in its field';
+        ok $login =~ /reset code/i, 'the request form explains that the email contains a reset code';
+        my $code = $request->(GET 'http://localhost/account/reset-password-code?code=abc%22def')->content;
+        ok $code =~ /value="abc&quot;def"/, 'quoted code stays in its field';
+    };
+    subtest 'reset errors describe the invalid field and never return passwords' => sub {
+        my $check = sub {
+            my ($html, $field, $message) = @_;
+            my ($input) = $html =~ /(<input\b[^>]*\bname="$field"[^>]*>)/;
+            my ($id) = ($input // '') =~ /aria-describedby="([^"]+)"/;
+            ok $id && $input =~ /aria-invalid="true"/ && $html =~ /id="\Q$id\E"[^>]*>\s*\Q$message\E/,
+                "$field is marked invalid and linked to its error";
+        };
+        $check->($submit->('', '192.0.2.39')->content, 'login', 'You must supply an email address or username.');
+        my $reset = sub { $request->(POST 'http://localhost/account/reset-password-code', Content => [@_])->content };
+        $check->($reset->(code => ''), 'code', 'You must supply a reset code.');
+        $check->($reset->(code => 'abc'), 'password1', 'You must supply a new password.');
+        my $mismatch = $reset->(code => 'abc', password1 => 'mistyped-first', password2 => 'mistyped-second');
+        $check->($mismatch, 'password2', 'The passwords you typed do not match.');
+        ok $mismatch !~ /mistyped-first|mistyped-second/, 'neither password is returned on a mismatch';
+        $check->($reset->(code => 'abc', password1 => 'same', password2 => 'same'), 'code', 'That is an invalid code.');
+    };
     subtest 'all accepted identifiers redirect to the same conditional confirmation' => sub {
         for my $login ($user->username, 'reset-missing', 'reset-inactive') {
             my $response = $submit->($login, '192.0.2.30');
