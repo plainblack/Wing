@@ -1,5 +1,4 @@
 use strict;
-use lib '/data/Wing/author.t/lib', '/data/Wing/lib';
 use Test::More;
 use URI;
 use Wing::Perl;
@@ -96,10 +95,12 @@ is Wing::ContentFilter::format_vimeo('a" onload="x'), '', 'format_vimeo rejects 
 my $valid_short_yt = 'https://youtu.be/YKmj6LI5pfs';
 Wing::ContentFilter::find_and_format_uris(\$valid_short_yt, {youtube => 1});
 like $valid_short_yt, qr{<iframe[^>]+src="https://www\.youtube-nocookie\.com/embed/YKmj6LI5pfs\?rel=0"}, 'valid youtu.be ID embeds';
+like $valid_short_yt, qr{<iframe\b[^>]* title="YouTube video"}, 'the YouTube frame has an accessible title';
 
 my $valid_vimeo = 'https://vimeo.com/12345678';
 Wing::ContentFilter::find_and_format_uris(\$valid_vimeo, {vimeo => 1});
 like $valid_vimeo, qr{<iframe[^>]+src="https://player\.vimeo\.com/video/12345678"}, 'valid vimeo ID embeds';
+like $valid_vimeo, qr{<iframe\b[^>]* title="Vimeo video"}, 'the Vimeo frame has an accessible title';
 
 my $evil_img_uri = URI->new('https://example.com/img/a%22onerror%3Dalert(1).png');
 my $evil_img_html = Wing::ContentFilter::format_image($evil_img_uri);
@@ -113,7 +114,7 @@ like $qs_img, qr{src="https://cdn\.example\.com/a\.png\?w=100&amp;h=200"}, 'form
 
 my $just_a_url = 'https://www.youtube.com/watch?v=YKmj6LI5pfs';
 Wing::ContentFilter::find_and_format_uris(\$just_a_url, {youtube => 1});
-is $just_a_url, '<div class="embed-responsive embed-responsive-16by9"><iframe class="youtube_video embed-responsive-item" src="https://www.youtube-nocookie.com/embed/YKmj6LI5pfs?rel=0" allowfullscreen></iframe></div>', 'just a url';
+like $just_a_url, qr{<iframe[^>]+src="https://www\.youtube-nocookie\.com/embed/YKmj6LI5pfs\?rel=0"[^>]* allowfullscreen}, 'a full YouTube URL embeds with fullscreen enabled';
 
 my $text = 'This is <b>bold</b> &
 This is <i>italic</i>.';

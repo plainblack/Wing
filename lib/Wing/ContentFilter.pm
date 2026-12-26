@@ -247,13 +247,13 @@ sub format_image {
 sub format_youtube {
     my $id = shift;
     return '' unless is_video_id($id);
-    return q{<div class="embed-responsive embed-responsive-16by9"><iframe class="youtube_video embed-responsive-item" src="https://www.youtube-nocookie.com/embed/}.$id.q{?rel=0" allowfullscreen></iframe></div>};
+    return q{<div class="embed-responsive embed-responsive-16by9"><iframe title="YouTube video" class="youtube_video embed-responsive-item" src="https://www.youtube-nocookie.com/embed/}.$id.q{?rel=0" allowfullscreen></iframe></div>};
 }
 
 sub format_vimeo {
     my $id = shift;
     return '' unless is_video_id($id);
-    return q{<div class="embed-responsive embed-responsive-16by9"><iframe class="vimeo_video embed-responsive-item" src="https://player.vimeo.com/video/}.$id.q{"></iframe></div>};
+    return q{<div class="embed-responsive embed-responsive-16by9"><iframe title="Vimeo video" class="vimeo_video embed-responsive-item" src="https://player.vimeo.com/video/}.$id.q{"></iframe></div>};
 }
 
 1;

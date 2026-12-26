@@ -3,10 +3,10 @@
         <input type="hidden" name="facebook_signup" value="[% facebook_signup FILTER html %]">
     [% END %]
     [% IF params.redirect_after %]
-        <input type="hidden" name="redirect_after" value="[% params.redirect_after %]">
+        <input type="hidden" name="redirect_after" value="[% params.redirect_after FILTER html %]">
     [% END %]
     [% IF sso_id || params.sso_id %]
-        <input type="hidden" name="sso_id" value="[% sso_id || params.sso_id %]">
+        <input type="hidden" name="sso_id" value="[% sso_id || params.sso_id FILTER html %]">
     [% END %]
     <h2>Create An Account</h2>
      <div class="form-group">
